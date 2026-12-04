@@ -1,0 +1,35 @@
+{
+  "name": "taiyari-kosh",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Taiyari Kosh (तैयारी कोश) — free Hindi competitive-exam prep website aggregator (monorepo: public web + separate admin)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "postinstall": "prisma generate --schema packages/db/prisma/schema.prisma",
+    "generate": "prisma generate --schema packages/db/prisma/schema.prisma",
+    "dev:web": "npm run dev -w @tk/web",
+    "dev:admin": "npm run dev -w @tk/admin",
+    "build:web": "npm run build -w @tk/web",
+    "build:admin": "npm run build -w @tk/admin",
+    "build": "npm run build:web && npm run build:admin",
+    "typecheck": "tsc --noEmit -p packages/db && tsc --noEmit -p apps/web && tsc --noEmit -p apps/admin && tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "db:push": "npm run db:push -w @tk/db",
+    "db:fts": "npm run db:fts -w @tk/db",
+    "db:seed": "npm run db:seed -w @tk/db",
+    "db:setup": "npm run db:push && npm run db:fts && npm run db:seed"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "20.17.6",
+    "prisma": "5.22.0",
+    "tsx": "4.19.2",
+    "typescript": "5.6.3",
+    "vitest": "2.1.8"
+  }
+}

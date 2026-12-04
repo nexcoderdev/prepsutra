@@ -1,0 +1,86 @@
+// Shared by apps/web (read-only public site) and apps/admin (admin + cron).
+generator client {
+  provider        = "prisma-client-js"
+  // Required for @prisma/adapter-neon on Prisma 5.x
+  previewFeatures = ["driverAdapters"]
+  // native = local machine; rhel-openssl-3.0.x = Vercel Node 18/20/22 runtime
+  binaryTargets   = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  // Neon: DATABASE_URL = pooled string (…-pooler…) used by the apps at runtime.
+  //       DIRECT_URL   = direct (non-pooled) string, used only by prisma db push / migrations.
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  password  String
+  role      String   @default("ADMIN")
+  createdAt DateTime @default(now())
+}
+
+// status: ACTIVE | PENDING_REVIEW | FLAGGED | DELETED | REJECTED
+// Public pages/API/sitemap only ever read ACTIVE (and DELETED for the dead-sites page). FLAGGED is admin-only.
+model Website {
+  id                  String    @id @default(cuid())
+  domain              String    @unique
+  url                 String
+  title               String
+  description         String?
+  category            String    @default("Others")
+  language            String    @default("HINDI")
+  status              String    @default("PENDING_REVIEW")
+  flagReason          String?
+  lastCheckedAt       DateTime?
+  lastStatusCode      Int?
+  consecutiveFailures Int       @default(0)
+  discoveredAt        DateTime  @default(now())
+  lastSeenOnlineAt    DateTime?
+  metadata            Json?
+  sourceQuery         String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([status])
+  @@index([category])
+  @@index([status, category])
+  @@index([status, lastCheckedAt])
+  // Full-text GIN index lives in prisma/sql/fts.sql (Prisma cannot express expression indexes).
+}
+
+model SearchQuery {
+  id        String   @id @default(cuid())
+  queryText String
+  usedAt    DateTime @default(now())
+
+  @@index([usedAt])
+}
+
+model AgentRun {
+  id         String    @id @default(cuid())
+  status     String    @default("RUNNING")
+  stats      Json?
+  error      String?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+}
+
+model Setting {
+  key   String @id
+  value Json
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  action    String
+  entity    String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
