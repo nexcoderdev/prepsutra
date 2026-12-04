@@ -2,7 +2,7 @@
   "name": "@tk/db",
   "version": "1.0.0",
   "private": true,
-  "description": "Shared Prisma schema/client + discovery agent, health monitor, filters for Taiyari Kosh",
+  "description": "Shared Prisma schema/client + discovery agent, health monitor, filters for PrepSutra",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

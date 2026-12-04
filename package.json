@@ -2,7 +2,7 @@
   "name": "taiyari-kosh",
   "version": "1.0.0",
   "private": true,
-  "description": "Taiyari Kosh (तैयारी कोश) — free Hindi competitive-exam prep website aggregator (monorepo: public web + separate admin)",
+  "description": "PrepSutra — free Hindi competitive-exam prep website aggregator (monorepo: public web + separate admin)",
   "workspaces": [
     "packages/*",
     "apps/*"

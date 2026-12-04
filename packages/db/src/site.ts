@@ -1,5 +1,5 @@
 /** Single place to rename the site. Override with NEXT_PUBLIC_SITE_NAME. */
-export const SITE_NAME: string = process.env.NEXT_PUBLIC_SITE_NAME || "Taiyari Kosh (तैयारी कोश)";
+export const SITE_NAME: string = process.env.NEXT_PUBLIC_SITE_NAME || "PrepSutra";
 
 /** Short form used in tight spaces (text before the first " (" of SITE_NAME). */
 export const SITE_SHORT_NAME: string = SITE_NAME.split(" (")[0] || SITE_NAME;
