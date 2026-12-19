@@ -12,6 +12,10 @@ const NAV = [
   ["/blocklist", "Blocklist"],
   ["/settings", "Settings"],
   ["/queries", "Queries"],
+  ["/bank", "Mock bank"],
+  ["/questions", "Questions"],
+  ["/pyq", "PYQ import"],
+  ["/channels", "Video channels"],
 ] as const;
 
 export default async function PanelLayout({ children }: { children: React.ReactNode }) {

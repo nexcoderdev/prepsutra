@@ -46,19 +46,19 @@ export function WebsiteBrowser({ initial, total }: { initial: SiteCardData[]; to
 
   if (items.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-10 text-center">
+      <div className="glass border-dashed p-10 text-center">
         <p aria-hidden className="text-4xl">
           🔍
         </p>
-        <p className="mt-3 font-semibold text-gray-800">कोई वेबसाइट नहीं मिली</p>
-        <p className="text-sm text-gray-500">No websites match your search. Try another word or category.</p>
+        <p className="mt-3 font-semibold text-slate-200">कोई वेबसाइट नहीं मिली</p>
+        <p className="text-sm text-slate-400">No websites match your search. Try another word or category.</p>
       </div>
     );
   }
 
   return (
     <>
-      <p className="mb-3 text-sm text-gray-500" aria-live="polite">
+      <p className="mb-3 text-sm text-slate-400" aria-live="polite">
         {items.length} website{items.length === 1 ? "" : "s"}
         {capped && !remote ? ` (showing first ${initial.length} of ${total})` : ""}
       </p>

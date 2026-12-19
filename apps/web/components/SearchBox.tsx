@@ -44,7 +44,7 @@ export function SearchBox() {
         onChange={(e) => setQ(e.target.value)}
         placeholder="खोजें… e.g. व्याकरण, mock test, typing"
         autoComplete="off"
-        className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
+        className="input"
       />
       <label htmlFor="category" className="sr-only">
         Category
@@ -54,7 +54,7 @@ export function SearchBox() {
         name="category"
         value={category}
         onChange={(e) => setCategory(e.target.value)}
-        className="rounded-xl border border-gray-300 bg-white px-3 py-3 text-base outline-none focus:border-brand-500"
+        className="rounded-xl border border-white/10 bg-ink-900 px-3 py-3 text-base text-slate-100 outline-none focus:border-neon/60"
       >
         <option value="">All categories / सभी</option>
         {CATEGORIES.map((c) => (
@@ -64,7 +64,7 @@ export function SearchBox() {
         ))}
       </select>
       <noscript>
-        <button type="submit" className="rounded-xl bg-brand-600 px-4 py-3 font-semibold text-white">
+        <button type="submit" className="btn-primary">
           Search
         </button>
       </noscript>

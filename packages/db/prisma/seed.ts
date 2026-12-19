@@ -10,6 +10,10 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../src/client";
 import { DEFAULT_EXCLUSIONS, SETTING_KEYS } from "../src/constants";
 import { defaultSettings } from "../src/settings";
+import { validateRegistry } from "../src/exams";
+import { insertQuestions, syncExams } from "../src/mockbank";
+import { ensureDefaultChannels } from "../src/video";
+import { SAMPLE_QUESTIONS } from "./sample-questions";
 
 const DEV_DEFAULT_EMAIL = "admin@taiyarikosh.local";
 /** Placeholder values from .env.example / docs that must never become a real password. */
@@ -128,6 +132,17 @@ async function main() {
     });
   }
   console.log(`✓ ${ACTIVE_SAMPLES.length} active + ${DELETED_SAMPLES.length} deleted sample websites ensured`);
+
+  // ---- Mock test platform (additive, idempotent) ----
+  const problems = validateRegistry();
+  if (problems.length) console.warn(`! exam registry problems:\n  ${problems.join("\n  ")}`);
+  const exams = await syncExams();
+  console.log(`✓ ${exams} exams synced from packages/db/src/exams`);
+  // Starter questions: source SAMPLE (hand-written, verified). Deduped by content hash, so re-running is safe.
+  const ins = await insertQuestions(SAMPLE_QUESTIONS);
+  console.log(`✓ sample questions: ${ins.inserted} new, ${ins.duplicates} already present (source SAMPLE, never PYQ)`);
+  await ensureDefaultChannels();
+  console.log("✓ default YouTube channels ensured (create-only)");
 }
 
 main()

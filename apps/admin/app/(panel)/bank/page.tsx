@@ -1,0 +1,69 @@
+import { EXAMS, aiConfigured, bankCounts, bankStats, examDeficits } from "@tk/db";
+import { runTopUp, runVideos } from "./actions";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 120;
+
+export default async function BankPage({ searchParams }: { searchParams: { msg?: string } }) {
+  const [stats, counts] = await Promise.all([bankStats(), bankCounts()]);
+  const ai = aiConfigured();
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Mock question bank</h1>
+        <p className="text-sm text-gray-600">
+          {stats.total} questions ({stats.verified} verified) · {stats.mocks} mocks · {stats.attempts} attempts ·{" "}
+          {Object.entries(stats.bySource)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(" · ")}
+        </p>
+        <p className={`mt-1 text-sm ${ai ? "text-emerald-700" : "text-amber-700"}`}>
+          AI Worker: {ai ? "configured" : "not configured — set AI_WORKER_URL and AI_WORKER_KEY (see DEPLOY-MOCK.md). The site keeps serving the existing bank."}
+        </p>
+      </div>
+      {searchParams.msg ? <p className="rounded-lg bg-gray-100 px-3 py-2 text-sm">{searchParams.msg}</p> : null}
+      <form action={runVideos}>
+        <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Run video-topics now (2 topics)</button>
+      </form>
+      <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-gray-50 text-gray-600">
+            <tr>
+              <th className="px-3 py-2">Exam</th>
+              <th className="px-3 py-2">Topics below target</th>
+              <th className="px-3 py-2">Thinnest topics</th>
+              <th className="px-3 py-2" />
+            </tr>
+          </thead>
+          <tbody>
+            {EXAMS.map((e) => {
+              const d = examDeficits(e, counts);
+              return (
+                <tr key={e.slug} className="border-t border-gray-100">
+                  <td className="px-3 py-2 font-medium">{e.short}</td>
+                  <td className="px-3 py-2">{d.length}</td>
+                  <td className="px-3 py-2 text-xs text-gray-600">
+                    {d
+                      .slice(0, 4)
+                      .map((x) => `${x.subject}:${x.topic} ${x.have}/${x.target}`)
+                      .join(" · ") || "all topics at target ✓"}
+                  </td>
+                  <td className="px-3 py-2">
+                    {d.length ? (
+                      <form action={runTopUp}>
+                        <input type="hidden" name="exam" value={e.slug} />
+                        <button className="rounded border border-gray-300 px-2 py-1 text-xs hover:bg-gray-50" disabled={!ai}>
+                          Top up now
+                        </button>
+                      </form>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

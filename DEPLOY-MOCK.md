@@ -1,0 +1,111 @@
+# Deploying the Mock Test platform
+
+The mock platform ships inside the existing monorepo. Nothing else changes: the website directory, the admin
+and the discovery/health crons keep working exactly as before. **All schema changes are additive** (new tables
+and enums only) and are applied by the admin build's `npm run db:setup` (`prisma db push` + fts + seed).
+
+What works with zero new configuration:
+
+- 32 exams (pattern, syllabus, strategy, official links) from `packages/db/src/exams/registry.ts`, synced to the `Exam` table by the seed.
+- 76 hand-written starter questions (`source = SAMPLE`, not PYQ) so mocks, daily quiz, results and solutions work on first deploy.
+- Full mocks, sectional mocks, topic mocks, daily quiz, results with per-question analysis, history/streak/bookmarks (localStorage), PYQ import in admin.
+
+What needs the AI Worker (otherwise it is skipped gracefully, the site keeps serving the existing bank):
+
+- AI top-up of the bank (`/api/mock/topup` on web, `/api/cron/mock-topup` on admin, "Top up now" in admin).
+- Trending-topic mocks from YouTube (`/api/cron/video-topics`) — without AI it only records new videos.
+
+---
+
+## 1. New environment variables
+
+| Where | Key | Value |
+|---|---|---|
+| Vercel **web** project (`prepsutra-web`) | `AI_WORKER_URL` | `https://prepsutra-ai.<your-subdomain>.workers.dev` (no trailing slash) |
+| Vercel **web** project | `AI_WORKER_KEY` | same random string as the Worker's `PS_KEY` |
+| Vercel **admin** project (`prepsutra-admin`) | `AI_WORKER_URL` | same as above |
+| Vercel **admin** project | `AI_WORKER_KEY` | same as above |
+| Cloudflare Worker `prepsutra-ai` | `PS_KEY` (**secret**) | a long random string, e.g. `openssl rand -hex 32` |
+| Cloudflare Worker `prepsutra-ai` | `AI` (**Workers AI binding**) | binding name exactly `AI` |
+| Cloudflare Worker `prepsutra-ai` (optional) | `ALLOWED_ORIGINS` (variable) | `https://prepsutra-web.vercel.app` (default already includes it + `http://localhost:3000`) |
+
+Both keys are read server-side only (`packages/db/src/ai.ts`). After adding them, redeploy both Vercel projects.
+
+Existing variables are unchanged (`DATABASE_URL`, `REVALIDATE_SECRET`, `AUTH_SECRET`, `CRON_SECRET`, `WEB_URL`, …).
+
+## 2. Deploy the Worker (Cloudflare dashboard, copy-paste)
+
+The Worker is one plain JS file: `workers/prepsutra-ai/worker.js` (a copy is also at `/workspace/work/prepsutra-ai-worker/worker.js`).
+It contains **no backslash characters**, so pasting it into the dashboard editor cannot corrupt it
+(`grep -c '\\' workers/prepsutra-ai/worker.js` prints `0`; a unit test enforces this).
+
+1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Create Worker** → name it `prepsutra-ai` → **Deploy** (hello-world).
+2. **Edit code** → select all → paste the whole of `worker.js` → **Deploy**.
+3. Worker → **Settings → Bindings → Add → Workers AI** → variable name `AI` → Save.
+4. Worker → **Settings → Variables and Secrets → Add** → type **Secret**, name `PS_KEY`, value = your random string → Save.
+5. (Optional) add a plain variable `ALLOWED_ORIGINS` if the web app lives on another domain.
+6. Test:
+   ```bash
+   curl https://prepsutra-ai.<sub>.workers.dev/health
+   # {"ok":true,"service":"prepsutra-ai","model":"@cf/meta/llama-3.3-70b-instruct-fp8-fast","ai":true,"key":true}
+   curl -X POST https://prepsutra-ai.<sub>.workers.dev/generate \
+     -H "content-type: application/json" -H "x-ps-key: $PS_KEY" \
+     -d '{"exam":"SSC CGL","subject":"Quantitative Aptitude","topic":"Percentage","count":3,"difficulty":"MIXED","pyqStyle":true}'
+   ```
+
+CLI alternative: `cd workers/prepsutra-ai && npx wrangler deploy && npx wrangler secret put PS_KEY` (uses `wrangler.toml`, which declares the `AI` binding).
+
+Endpoints:
+
+- `POST /generate` `{exam, subject, topic, count<=10, difficulty: EASY|MEDIUM|HARD|MIXED, pyqStyle}` → bilingual MCQs. Each item is validated (4 options in both languages, answerIndex 0–3, explanation present, no duplicates); then a second model pass solves every question independently and **drops any question whose answer disagrees**; options are shuffled to remove positional bias.
+- `POST /topics` `{titles[], exams[], catalogue}` → maps video titles to catalogue topics (non-catalogue answers are dropped).
+- `GET /health`.
+- Auth: header `x-ps-key` must equal `PS_KEY`. CORS: allowed origins only.
+
+Workers AI free tier: 10,000 neurons/day. One `/generate` call with 8 questions ≈ 2 model calls. The crons are capped (`maxCalls`) so a day's runs stay small; raise caps once you see usage in the dashboard.
+
+## 3. GitHub Actions
+
+New workflow: `.github/workflows/video-topics.yml` (modeled on `discovery.yml`).
+
+| Job | Schedule | Calls |
+|---|---|---|
+| `video-topics` | daily 02:15 UTC (07:45 IST) | `GET {ADMIN_URL}/api/cron/video-topics` |
+| `mock-topup` | every 6 h at :45 | `GET {ADMIN_URL}/api/cron/mock-topup?exams=4` (rotates through all exams) |
+
+Secrets needed: **`ADMIN_URL`** and **`CRON_SECRET`** — the same two the existing discovery/health workflows already use. Nothing new.
+Run it once by hand: Actions → "Mock bank (video topics + top-up)" → Run workflow.
+
+Both routes are protected by `checkCronAuth` (`Authorization: Bearer $CRON_SECRET`), like the existing crons.
+
+## 4. YouTube channels
+
+Seeded create-only into the `VideoChannel` table (edit in admin → **Video channels**). Verified on 2026-12-18 by fetching
+`https://www.youtube.com/feeds/videos.xml?channel_id=<id>` and checking the feed title:
+
+| Channel | Channel id |
+|---|---|
+| Rojgar with Ankit | `UC5H9MzrMkJ5iuN11vV2PLhA` |
+| STUDY 91 | `UCJByUTuic75MEcGp_sBqajQ` |
+| Parcham Classes | `UC9IBv9i3bTd6zKS2hlj7-Bw` |
+| Khan Global Studies | `UC7krt1E6XvrywJBu0ZOyq3Q` |
+
+TODO (admin): add more channels from the admin page — it fetches the feed to verify each new id.
+
+## 5. PYQ honesty
+
+- `source = PYQ` is only created by the admin **PYQ import** page, and every row must have a `year` and a `sourceRef`.
+- AI questions are `source = AI` (or `VIDEO_TOPIC`) with `pyqStyle = true` and are labelled **“AI · PYQ pattern”** everywhere in the UI.
+- Starter questions are `source = SAMPLE` and labelled **“Sample”**.
+- Admin → **Questions** lets you verify, fix the answer of, or delete any question.
+
+## 6. Local development
+
+```bash
+npm install
+# packages/db/.env with DATABASE_URL + DIRECT_URL (+ ADMIN_EMAIL / ADMIN_PASSWORD)
+npm run db:setup        # creates the new tables, syncs exams, inserts sample questions
+npm run dev:web         # http://localhost:3000/mock
+npm run dev:admin       # http://localhost:3001/bank, /questions, /pyq, /channels
+npm run typecheck && npm test
+```

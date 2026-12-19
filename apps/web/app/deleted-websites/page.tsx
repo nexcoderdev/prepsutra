@@ -15,13 +15,13 @@ export default async function DeletedWebsitesPage() {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-bold sm:text-3xl">बंद वेबसाइटें · Dead websites</h1>
-        <p className="text-gray-600">
+        <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">बंद वेबसाइटें · Dead websites</h1>
+        <p className="text-slate-400">
           These sites failed several health checks in a row. They return to the main list automatically if they come back online.
         </p>
       </header>
       {sites.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-10 text-center">
+        <div className="glass border-dashed p-10 text-center">
           <p aria-hidden className="text-4xl">
             🎉
           </p>
@@ -30,17 +30,17 @@ export default async function DeletedWebsitesPage() {
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2">
           {sites.map((s) => (
-            <li key={s.id} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <li key={s.id} className="glass p-4">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="rounded-full bg-red-50 px-2 py-0.5 font-semibold text-red-700">{reasonLabel(s.lastStatusCode)}</span>
-                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600">{s.category}</span>
+                <span className="rounded-full bg-rose-400/15 px-2 py-0.5 font-semibold text-rose-300">{reasonLabel(s.lastStatusCode)}</span>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-slate-400">{s.category}</span>
               </div>
-              <h2 className="mt-2 font-semibold text-gray-900">{s.title}</h2>
-              <p className="text-xs text-gray-500">{s.domain}</p>
-              {s.description ? <p className="mt-2 line-clamp-2 text-sm text-gray-600">{s.description}</p> : null}
-              <p className="mt-3 text-sm text-gray-700">
+              <h2 className="mt-2 font-semibold text-white">{s.title}</h2>
+              <p className="text-xs text-slate-400">{s.domain}</p>
+              {s.description ? <p className="mt-2 line-clamp-2 text-sm text-slate-400">{s.description}</p> : null}
+              <p className="mt-3 text-sm text-slate-300">
                 Last working: <strong>{fmtDate(s.lastSeenOnlineAt)}</strong>
-                <span className="text-gray-500"> · {s.consecutiveFailures} failed checks · checked {fmtDate(s.lastCheckedAt)}</span>
+                <span className="text-slate-400"> · {s.consecutiveFailures} failed checks · checked {fmtDate(s.lastCheckedAt)}</span>
               </p>
             </li>
           ))}

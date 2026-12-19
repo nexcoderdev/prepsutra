@@ -42,10 +42,10 @@ export default async function WebsitesPage() {
     <div className="space-y-6">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <header>
-        <h1 className="text-2xl font-bold sm:text-3xl">सभी वेबसाइटें</h1>
-        <p className="text-gray-600">Free Hindi exam-prep websites — {total} active</p>
+        <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">सभी वेबसाइटें</h1>
+        <p className="text-slate-400">Free Hindi exam-prep websites — {total} active</p>
       </header>
-      <Suspense fallback={<div className="h-12 rounded-xl bg-white" />}>
+      <Suspense fallback={<div className="skeleton h-12 rounded-xl" />}>
         <SearchBox />
       </Suspense>
       <Suspense fallback={<GridSkeleton />}>

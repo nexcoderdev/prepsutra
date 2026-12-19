@@ -87,3 +87,16 @@ export const SETTING_KEYS = {
   maxConsecutiveFailures: "maxConsecutiveFailures",
   autoApprove: "autoApprove",
 } as const;
+
+/**
+ * YouTube channels watched by /api/cron/video-topics. Seeded create-only into the VideoChannel table;
+ * admins add/remove channels on the admin "Video channels" page.
+ * Each id below was verified on 2026-12-18 by fetching https://www.youtube.com/feeds/videos.xml?channel_id=<id>
+ * and checking the feed title. TODO(admin): add more channels from the admin page (paste a UC… id).
+ */
+export const DEFAULT_VIDEO_CHANNELS: Array<{ channelId: string; name: string }> = [
+  { channelId: "UC5H9MzrMkJ5iuN11vV2PLhA", name: "Rojgar with Ankit" },
+  { channelId: "UCJByUTuic75MEcGp_sBqajQ", name: "STUDY 91" },
+  { channelId: "UC9IBv9i3bTd6zKS2hlj7-Bw", name: "Parcham Classes" },
+  { channelId: "UC7krt1E6XvrywJBu0ZOyq3Q", name: "Khan Global Studies" },
+];

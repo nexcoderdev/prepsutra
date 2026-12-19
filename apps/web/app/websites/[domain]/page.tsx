@@ -63,37 +63,37 @@ export default async function WebsiteDetailPage({ params }: { params: { domain: 
   return (
     <article className="mx-auto max-w-3xl space-y-6">
       {active ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} /> : null}
-      <nav className="text-sm text-gray-500" aria-label="Breadcrumb">
+      <nav className="text-sm text-slate-400" aria-label="Breadcrumb">
         <Link href="/websites" className="hover:underline">
           Websites
         </Link>{" "}
         / {site.domain}
       </nav>
-      <header className="rounded-3xl bg-white p-6 shadow-sm">
-        <h1 className="text-2xl font-bold sm:text-3xl">{site.title}</h1>
-        {site.description ? <p className="mt-3 text-gray-700">{site.description}</p> : null}
+      <header className="glass p-6">
+        <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">{site.title}</h1>
+        {site.description ? <p className="mt-3 text-slate-300">{site.description}</p> : null}
         {active ? (
           <a
             href={site.url}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="mt-6 inline-block rounded-xl bg-brand-600 px-6 py-3 text-lg font-semibold text-white shadow hover:bg-brand-700"
+            className="btn-primary mt-6 !px-6 !text-base"
           >
             Visit Site →
           </a>
         ) : (
-          <p className="mt-6 rounded-xl bg-red-50 p-4 text-red-800">
+          <p className="mt-6 rounded-xl bg-rose-400/10 p-4 text-rose-200">
             यह वेबसाइट अभी काम नहीं कर रही ({reasonLabel(site.lastStatusCode)}). Last working: {fmtDate(site.lastSeenOnlineAt)}.
           </p>
         )}
       </header>
-      <section className="rounded-3xl bg-white p-6 shadow-sm">
+      <section className="glass p-6">
         <h2 className="mb-3 text-lg font-semibold">Details</h2>
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
           {rows.map(([k, v]) => (
-            <div key={k} className="flex justify-between gap-3 border-b border-gray-100 py-1 text-sm">
-              <dt className="text-gray-500">{k}</dt>
-              <dd className="text-right font-medium text-gray-900">{v}</dd>
+            <div key={k} className="flex justify-between gap-3 border-b border-white/5 py-1 text-sm">
+              <dt className="text-slate-400">{k}</dt>
+              <dd className="text-right font-medium text-white">{v}</dd>
             </div>
           ))}
         </dl>

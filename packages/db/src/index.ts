@@ -6,3 +6,8 @@ export * from "./audit";
 export { searchWeb, decodeDdgUrl, parseDdgHtml, parseDdgLite, type SearchResult } from "./search";
 export { runDiscoveryAgent, enrichSite, collectCandidates, summarize, type AgentStats } from "./agent";
 export { runHealthChecks, checkOne, pingSite, type HealthStats } from "./health";
+export * from "./exams";
+export * from "./mock";
+export { aiConfig, aiConfigured, aiGenerate, aiExtractTopics, type GenerateParams, type TopicHit } from "./ai";
+export * from "./mockbank";
+export { runVideoTopics, ensureDefaultChannels, type VideoTopicStats } from "./video";

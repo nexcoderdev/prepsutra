@@ -1,0 +1,12 @@
+# Optional CLI deploy (the dashboard paste flow in DEPLOY-MOCK.md works without this file).
+name = "prepsutra-ai"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+ALLOWED_ORIGINS = "https://prepsutra-web.vercel.app,http://localhost:3000"
+
+# Secret (never commit): npx wrangler secret put PS_KEY

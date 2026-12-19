@@ -123,3 +123,11 @@ Each sends `Authorization: Bearer $CRON_SECRET`; anything else gets 401.
 - Neon free tier: 0.5 GB storage per project (plenty for this data).
 - Vercel Hobby function duration limits apply to the cron routes (`maxDuration = 300`); the health run stops early and continues next run if it runs out of time.
 - `next build` without a reachable database still succeeds: pages render an empty fallback and ISR fills them in once deployed.
+
+## Mock Test platform
+
+Free, unlimited, bilingual (हिंदी + English) mock tests for 32 Indian government exams at `/mock` on the web app:
+full mocks in the official pattern (sectional timers, negative marking), sectional/topic mocks, previous-year papers
+(admin-imported, with year + source), trending-topic mocks from new YouTube lessons, a daily 10-question quiz, and a
+result page with per-question analysis. AI generation runs through the `prepsutra-ai` Cloudflare Worker
+(`workers/prepsutra-ai/worker.js`) and is optional. See **[DEPLOY-MOCK.md](./DEPLOY-MOCK.md)**.

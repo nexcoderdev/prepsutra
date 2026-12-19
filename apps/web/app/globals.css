@@ -2,22 +2,168 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---------------------------------------------------------------- NEXCODER theme */
 :root {
-  color-scheme: light;
+  color-scheme: dark;
+  --neon: #3cf0ff;
+  --neon-2: #00b8ff;
+  --ink: #03050a;
 }
 
 html {
   -webkit-text-size-adjust: 100%;
   text-rendering: optimizeLegibility;
+  background: var(--ink);
 }
 
 body {
-  @apply bg-orange-50/40 text-gray-900 antialiased;
+  @apply bg-ink-950 text-slate-100 antialiased;
+  min-height: 100vh;
+  position: relative;
+  overflow-x: hidden;
+}
+
+/* Fixed decorative background: two blurred orbs + a faint grid. Pure CSS, no JS, no images. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(600px 420px at 12% -6%, rgba(0, 184, 255, 0.22), transparent 70%),
+    radial-gradient(520px 380px at 96% 8%, rgba(60, 240, 255, 0.14), transparent 70%),
+    radial-gradient(700px 500px at 50% 110%, rgba(0, 120, 255, 0.12), transparent 70%);
+}
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(60, 240, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(60, 240, 255, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
+}
+
+@layer base {
+  /* Grid/flex children must be allowed to shrink so truncated text never widens the page on phones. */
+  .grid > * {
+    min-width: 0;
+  }
+}
+
+@layer components {
+  .glass {
+    @apply rounded-2xl border border-white/10 bg-white/[0.035] shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset];
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+  }
+  .glass-hover {
+    @apply transition duration-200 hover:border-neon/40 hover:bg-white/[0.055] hover:shadow-glow;
+  }
+  .neon-text {
+    @apply bg-gradient-to-r from-neon via-neon-soft to-neon-2 bg-clip-text text-transparent;
+  }
+  .btn {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon/70 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-gradient-to-r from-neon to-neon-2 text-ink-950 shadow-glow-sm hover:brightness-110;
+  }
+  .btn-ghost {
+    @apply btn border border-white/15 bg-white/[0.04] text-slate-100 hover:border-neon/50 hover:text-neon;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-medium text-slate-300 transition;
+  }
+  .chip-active {
+    @apply border-neon/60 bg-neon/10 text-neon shadow-glow-sm;
+  }
+  .badge {
+    @apply inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide;
+  }
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-ink-900/70 px-4 py-3 text-base text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-neon/60 focus:ring-2 focus:ring-neon/20;
+  }
+  .section-title {
+    @apply font-display text-xl font-bold tracking-tight text-white sm:text-2xl;
+  }
+  .muted {
+    @apply text-slate-400;
+  }
+  .skeleton {
+    @apply rounded-lg bg-white/[0.06];
+    background-image: linear-gradient(90deg, rgba(255, 255, 255, 0) 0, rgba(255, 255, 255, 0.07) 50%, rgba(255, 255, 255, 0) 100%);
+    background-size: 400px 100%;
+    @apply animate-shimmer bg-no-repeat;
+  }
 }
 
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
-  @apply outline-none ring-2 ring-brand-500 ring-offset-2;
+select:focus-visible,
+textarea:focus-visible {
+  @apply outline-none ring-2 ring-neon/70 ring-offset-2 ring-offset-ink-950;
 }
+
+/* ---------------------------------------------------------------- Test screen (own dark / light theme) */
+.ps-test {
+  --t-bg: #04070d;
+  --t-panel: rgba(255, 255, 255, 0.04);
+  --t-panel-2: rgba(255, 255, 255, 0.07);
+  --t-border: rgba(255, 255, 255, 0.1);
+  --t-text: #e8f6ff;
+  --t-muted: #8ea3b5;
+  --t-accent: #3cf0ff;
+  --t-accent-ink: #03141a;
+  --t-opt: rgba(255, 255, 255, 0.03);
+  --t-opt-sel: rgba(60, 240, 255, 0.14);
+  --t-solid: #0b1220;
+  background: var(--t-bg);
+  color: var(--t-text);
+}
+.ps-test[data-theme="light"] {
+  color-scheme: light;
+  --t-bg: #f5f7fa;
+  --t-panel: #ffffff;
+  --t-panel-2: #eef2f6;
+  --t-border: rgba(15, 23, 42, 0.12);
+  --t-text: #0b1220;
+  --t-muted: #526173;
+  --t-accent: #0077b6;
+  --t-accent-ink: #ffffff;
+  --t-opt: #ffffff;
+  --t-opt-sel: rgba(0, 119, 182, 0.1);
+  --t-solid: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body::before,
+  body::after {
+    display: none;
+  }
+}
+
+/* Light test theme: darken the neon-on-dark accent text so badges stay readable (WCAG-friendly). */
+.ps-test[data-theme="light"] .text-amber-200,
+.ps-test[data-theme="light"] .text-amber-300 { color: #92400e; }
+.ps-test[data-theme="light"] .text-emerald-300 { color: #047857; }
+.ps-test[data-theme="light"] .text-sky-300 { color: #0369a1; }
+.ps-test[data-theme="light"] .text-fuchsia-300 { color: #a21caf; }
+.ps-test[data-theme="light"] .text-rose-300,
+.ps-test[data-theme="light"] .text-rose-400 { color: #be123c; }
+.ps-test[data-theme="light"] .text-violet-300 { color: #6d28d9; }
