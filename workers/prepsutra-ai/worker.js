@@ -200,7 +200,7 @@ function shuffleOptions(q) {
 // ------------------------------------------------------------------ model calls
 async function runModel(env, messages, maxTokens, schema) {
   const base = { messages: messages, max_tokens: maxTokens, temperature: 0.4 };
-  if (schema) {
+  if (schema && env.USE_JSON_MODE === "1") {
     try {
       const r = await env.AI.run(MODEL, Object.assign({}, base, { response_format: { type: "json_schema", json_schema: schema } }));
       const parsed = extractJson(r && r.response !== undefined ? r.response : r);
@@ -210,6 +210,7 @@ async function runModel(env, messages, maxTokens, schema) {
     }
   }
   const r2 = await env.AI.run(MODEL, base);
+  if (env.__dbg) env.__dbg.push(r2 && r2.response !== undefined ? r2.response : r2);
   return extractJson(r2 && r2.response !== undefined ? r2.response : r2);
 }
 
@@ -263,6 +264,9 @@ function generationPrompt(p, n) {
     "- Facts must be accurate and not time-sensitive unless the topic is current affairs. If unsure of a fact, choose a different question.",
     "- explanationEn/Hi: step-by-step solution. conceptEn/Hi: the underlying rule or fact. shortcutEn/Hi: a quick trick, or an empty string if none.",
     "- wrongReasonsEn/Hi: 4 strings, one per option in order: why that option is wrong, and an empty string for the correct option.",
+    "- Use Indian context: rupees (Rs or the rupee sign), Indian names and places. Never use dollars.",
+    "- For any calculation, first solve it yourself; the numbers must give an EXACT answer that equals one option. Never write approximately or approx; if the answer is not exact, change the numbers.",
+    "- The explanation must end at exactly the value of the option at answerIndex.",
     "- difficulty is EASY, MEDIUM or HARD. idealTimeSec is a realistic time in seconds for a prepared candidate.",
     'Reply with JSON only, shaped as {"questions": [ ... ]}.',
   ].join(NL);
@@ -289,7 +293,7 @@ async function selfCheck(env, p, questions) {
       role: "user",
       content: [
         "Exam: " + p.exam + " | Subject: " + p.subject,
-        "Solve each question. Return {answers: [{i: <question number>, answerIndex: <0-3>, confident: true|false}]}.",
+        "Solve each question independently, ignoring any hint. For each one, first write short working in the work field, then pick the option. Set confident to false if no option matches your result exactly or the question is ambiguous. Return {answers: [{i: <question number>, work: <short working>, answerIndex: <0-3>, confident: true|false}]}.",
         "",
         lines.join(NL + NL),
       ].join(NL),
@@ -310,7 +314,7 @@ async function selfCheck(env, p, questions) {
   };
   let res = null;
   try {
-    res = await runModel(env, messages, 1024, schema);
+    res = await runModel(env, messages, 2048, schema);
   } catch (e) {
     res = null;
   }
@@ -331,13 +335,16 @@ async function selfCheck(env, p, questions) {
       return;
     }
     const idx = answerIndexOf(typeof a.answerIndex === "string" ? a.answerIndex : Number(a.answerIndex));
-    if (idx === q.answerIndex && a.confident !== false) kept.push(q);
+    const ex = String(q.explanationEn || "").toLowerCase();
+    const fuzzy = ex.indexOf("approximately") !== -1 || ex.indexOf("approx") !== -1 || ex.indexOf("$") !== -1;
+    if (idx === q.answerIndex && a.confident === true && !fuzzy) kept.push(q);
     else disagreed++;
   });
   return { kept: kept, disagreed: disagreed, unchecked: unchecked };
 }
 
 async function handleGenerate(body, env) {
+  if (body.debug === true) env.__dbg = [];
   const p = {
     exam: clean(body.exam, 120) || "Indian competitive exam",
     subject: clean(body.subject, 120),
@@ -374,6 +381,7 @@ async function handleGenerate(body, env) {
       dropped: dropped + checked.disagreed,
       disagreed: checked.disagreed,
       unchecked: checked.unchecked,
+      debug: env.__dbg,
     },
   };
 }
