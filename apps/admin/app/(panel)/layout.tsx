@@ -14,6 +14,7 @@ const NAV = [
   ["/queries", "Queries"],
   ["/bank", "Mock bank"],
   ["/questions", "Questions"],
+  ["/reports", "Reports"],
   ["/pyq", "PYQ import"],
   ["/channels", "Video channels"],
 ] as const;

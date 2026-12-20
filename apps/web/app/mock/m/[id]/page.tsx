@@ -32,6 +32,7 @@ export default async function MockTestPage({ params }: { params: { id: string } 
       examName={exam?.name ?? "Daily Free Quiz"}
       examNameHi={exam?.nameHi ?? "आज की फ्री क्विज़"}
       topupExam={exam && mock.type !== "PYQ" ? exam.slug : null}
+      calculatorAllowed={Boolean(exam?.calculator)}
     />
   );
 }

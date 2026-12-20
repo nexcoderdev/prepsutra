@@ -4,9 +4,25 @@
  * questions written for the same exam, a PYQ/AI mix and a sensible difficulty spread.
  */
 import type { TopicWeight } from "../exams/types";
+import { isVisualTopic } from "./quality";
 
 export type Source = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE";
 export type Diff = "EASY" | "MEDIUM" | "HARD";
+export type DifficultyChoice = Diff | "MIXED";
+
+/** Difficulty mix for a user's choice: a strong lean, so a thin bank still fills the mock. */
+export function difficultyMixFor(choice: DifficultyChoice | undefined | null): Record<Diff, number> {
+  switch (choice) {
+    case "EASY":
+      return { EASY: 0.8, MEDIUM: 0.2, HARD: 0 };
+    case "MEDIUM":
+      return { EASY: 0.15, MEDIUM: 0.7, HARD: 0.15 };
+    case "HARD":
+      return { EASY: 0, MEDIUM: 0.25, HARD: 0.75 };
+    default:
+      return { EASY: 0.3, MEDIUM: 0.5, HARD: 0.2 };
+  }
+}
 
 export interface PoolQuestion {
   id: string;
@@ -172,13 +188,16 @@ export function assembleMock(blueprint: BlueprintSection[], pool: PoolQuestion[]
   const sections: AssembledSection[] = blueprint.map((bs) => {
     const ids: string[] = [];
     const shortTopics: Record<string, number> = {};
+    // Picture-only topics (figure counting, mirror images …) cannot be shown as text: their share goes to the rest.
+    const textTopics = bs.topics.filter((t) => !isVisualTopic(t.subject, t.topic));
+    const topics = textTopics.length ? textTopics : bs.topics;
     const counts = allocate(
-      bs.topics.map((t) => t.weight),
+      topics.map((t) => t.weight),
       bs.count,
       rand,
     );
     let carry = 0;
-    bs.topics.forEach((t, i) => {
+    topics.forEach((t, i) => {
       const k = `${t.subject}:${t.topic}`;
       const cands = byKey.get(k) ?? [];
       for (let n = 0; n < counts[i]!; n++) {
@@ -202,9 +221,20 @@ export function assembleMock(blueprint: BlueprintSection[], pool: PoolQuestion[]
       }
       if (carry > 0) {
         const subjects = new Set(bs.topics.map((t) => t.subject));
-        const inSubjects = pool.filter((q) => subjects.has(q.subject as never));
+        const inSubjects = pool.filter((q) => subjects.has(q.subject as never) && !isVisualTopic(q.subject, q.topic));
         while (carry > 0) {
           const q = takeOne(inSubjects);
+          if (!q) break;
+          ids.push(q.id);
+          carry--;
+        }
+      }
+      // Last resort inside the section's subjects: hand-written SAMPLE questions of any topic, even seen ones.
+      if (carry > 0) {
+        const subjects = new Set(bs.topics.map((t) => t.subject));
+        const samples = pool.filter((q) => q.source === "SAMPLE" && subjects.has(q.subject as never));
+        while (carry > 0) {
+          const q = takeOne(samples);
           if (!q) break;
           ids.push(q.id);
           carry--;

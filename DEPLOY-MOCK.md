@@ -62,7 +62,19 @@ Endpoints:
 - `GET /health`.
 - Auth: header `x-ps-key` must equal `PS_KEY`. CORS: allowed origins only.
 
-Workers AI free tier: 10,000 neurons/day. One `/generate` call with 8 questions ≈ 2 model calls. The crons are capped (`maxCalls`) so a day's runs stay small; raise caps once you see usage in the dashboard.
+Workers AI free tier: 10,000 neurons/day (resets 00:00 UTC). Since Dec 2026 Llama 4 Scout writes the questions and
+Llama 3.3 70B checks every answer: one 5-question `/generate` call costs **≈250–480 neurons** (measured; the Worker
+returns `usage.neurons`), i.e. roughly 20–35 calls ≈ 60–110 new questions per day on the free tier. The app keeps a
+per-day counter (`Setting aiNeurons:<UTC date>`, shown on admin → Mock bank): top-ups stop at 80 % of
+`AI_DAILY_NEURONS` (default 10000) and spread it over the day's runs; the rest is kept for filling a short mock live
+(`/api/mock/new` generates the missing questions within ~45 s). On a Workers Paid plan set `AI_DAILY_NEURONS` higher on
+both Vercel projects.
+
+Quality rules (worker + `packages/db/src/mock/quality.ts`): no question may need a figure, image, diagram, chart, table
+image or mirror/water image; truncated stems (ending in `,` / `says` / a bare `Conclusions:`; unbalanced quotes,
+brackets or `$`) are dropped; line breaks are kept (syllogisms, data rows, series); maths is LaTeX in `$…$` rendered
+with KaTeX. Picture-only topics (figure counting, mirror images, paper folding, embedded figures) are skipped by
+mocks and top-ups. Students can report a question; 2 reports hide it (admin → Reports).
 
 ## 3. GitHub Actions
 
@@ -71,7 +83,8 @@ New workflow: `.github/workflows/video-topics.yml` (modeled on `discovery.yml`).
 | Job | Schedule | Calls |
 |---|---|---|
 | `video-topics` | daily 02:15 UTC (07:45 IST) | `GET {ADMIN_URL}/api/cron/video-topics` |
-| `mock-topup` | every 6 h at :45 | `GET {ADMIN_URL}/api/cron/mock-topup?exams=4` (rotates through all exams) |
+| `mock-topup` | every 3 h at :45 | `GET {ADMIN_URL}/api/cron/mock-topup` — cleans the bank, then tops up the shortest topics across **all** exams (popular first), 3 Worker calls in parallel, within this run's share of the daily neuron budget |
+| `bank-clean` | manual only | `GET {ADMIN_URL}/api/cron/bank-clean` — hide figure-dependent / truncated / broken-math questions, repair fixable text |
 
 Secrets needed: **`ADMIN_URL`** and **`CRON_SECRET`** — the same two the existing discovery/health workflows already use. Nothing new.
 Run it once by hand: Actions → "Mock bank (video topics + top-up)" → Run workflow.

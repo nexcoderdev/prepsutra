@@ -182,3 +182,13 @@ export function weakTopics(history: HistoryEntry[], limit = 5) {
     .sort((a, b) => a.accuracy - b.accuracy || b.total - a.total)
     .slice(0, limit);
 }
+
+const REPORTED = "ps:reported";
+export const getReported = () => read<string[]>(REPORTED, []);
+export function addReported(qid: string): void {
+  write(REPORTED, [qid, ...getReported().filter((x) => x !== qid)].slice(0, 1000));
+}
+
+const SCRATCH_HINT = "ps:scratchHint";
+export const scratchHintSeen = () => read<boolean>(SCRATCH_HINT, false);
+export const markScratchHintSeen = () => write(SCRATCH_HINT, true);

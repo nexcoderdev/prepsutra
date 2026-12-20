@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { getLang, isBookmarked, setLang as persistLang, toggleBookmark, type Lang } from "@/lib/store";
 import { DIFF_LABEL, OPTION_LETTERS, TONE_CLASS, fmtDur, sourceBadge, type SourceT } from "./labels";
+import { MathText } from "./MathText";
+import { ReportButton } from "./ReportButton";
 
 export interface SolutionItem {
   id: string;
@@ -66,7 +68,7 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
   const slow = item.timeSec !== null && item.timeSec > item.idealTimeSec * 1.5;
 
   return (
-    <article className="glass p-4 sm:p-5" id={`q-${item.n}`}>
+    <article className="glass ps-sol overflow-hidden p-4 sm:p-5" id={`q-${item.n}`}>
       <header className="flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-md bg-white/10 px-2 py-0.5 font-bold text-white">Q{item.n}</span>
         <span className={`badge ring-1 ${st.cls}`}>
@@ -102,9 +104,7 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
         </span>
       </header>
 
-      <h3 className="mt-3 whitespace-pre-line text-[16px] font-medium leading-relaxed text-white" lang={lang}>
-        {hi ? item.questionHi : item.questionEn}
-      </h3>
+      <MathText as="h3" text={hi ? item.questionHi : item.questionEn} lang={lang} className="mt-3 text-[17px] font-medium leading-relaxed text-white" />
 
       <ol className="mt-3 grid gap-2">
         {opts.map((o, i) => {
@@ -121,8 +121,8 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
                 <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${correct ? "bg-emerald-400 text-ink-950" : mine ? "bg-rose-400 text-ink-950" : "bg-white/10"}`}>
                   {OPTION_LETTERS[i]}
                 </span>
-                <span className="flex-1" lang={lang}>
-                  {o}
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" lang={lang}>
+                  <MathText text={o} />
                   {correct ? <span className="ml-2 text-xs font-semibold text-emerald-300">✓ {hi ? "सही उत्तर" : "Correct answer"}</span> : null}
                   {mine && !correct ? <span className="ml-2 text-xs font-semibold text-rose-300">✗ {hi ? "आपका उत्तर" : "Your answer"}</span> : null}
                   {mine && correct ? <span className="ml-2 text-xs text-emerald-200">({hi ? "आपका उत्तर" : "your answer"})</span> : null}
@@ -130,7 +130,7 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
               </div>
               {!correct && reasons[i] ? (
                 <p className="mt-1.5 pl-8 text-xs text-slate-400" lang={lang}>
-                  <span className="font-semibold text-slate-300">{hi ? "क्यों गलत:" : "Why wrong:"}</span> {reasons[i]}
+                  <span className="font-semibold text-slate-300">{hi ? "क्यों गलत:" : "Why wrong:"}</span> <MathText text={reasons[i]} />
                 </p>
               ) : null}
             </li>
@@ -168,6 +168,9 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
         ) : null}
         {item.source !== "PYQ" ? <span>{hi ? "AI/नमूना प्रश्न — असली PYQ नहीं" : "AI / sample question — not a real past-paper question"}</span> : null}
         {item.verified ? <span className="text-emerald-400/80">✓ {hi ? "समीक्षित" : "reviewed"}</span> : null}
+        <span className="ml-auto print:hidden">
+          <ReportButton qid={item.id} className="text-slate-300 hover:border-neon/50 hover:text-neon" />
+        </span>
       </footer>
     </article>
   );
@@ -188,7 +191,7 @@ function Block({ title, body, tone }: { title: string; body: string; tone?: "neo
   return (
     <section className={`border-l-2 ${border} pl-3`}>
       <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{title}</h4>
-      <p className="mt-1 whitespace-pre-line text-slate-200">{body}</p>
+      <MathText as="div" text={body} className="mt-1 text-slate-200 [overflow-wrap:anywhere]" />
     </section>
   );
 }
@@ -199,7 +202,22 @@ export function SolutionsList({ items }: { items: SolutionItem[] }) {
   const [lang, setLang] = useState<Lang>("hi");
   const [filter, setFilter] = useState<Filter>("all");
   const [limit, setLimit] = useState(30);
+  const [printing, setPrinting] = useState(false);
   useEffect(() => setLang(getLang()), []);
+  // "Print / PDF": render every solution of the current filter, then open the browser's print dialog.
+  useEffect(() => {
+    if (!printing) return;
+    const t = setTimeout(() => {
+      window.print();
+      setPrinting(false);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [printing]);
+  useEffect(() => {
+    const before = () => setLimit(Number.MAX_SAFE_INTEGER);
+    window.addEventListener("beforeprint", before);
+    return () => window.removeEventListener("beforeprint", before);
+  }, []);
   const counts = useMemo(
     () => ({
       all: items.length,
@@ -224,7 +242,7 @@ export function SolutionsList({ items }: { items: SolutionItem[] }) {
   ];
   return (
     <div>
-      <div className="sticky top-[57px] z-10 -mx-4 flex items-center gap-2 overflow-x-auto bg-ink-950/85 px-4 py-2 backdrop-blur">
+      <div className="ps-scroll-x sticky top-[57px] z-10 -mx-4 flex items-center gap-2 overflow-x-auto bg-ink-950/90 px-4 py-2 backdrop-blur print:hidden">
         {tabs.map(([k, label]) => (
           <button key={k} type="button" onClick={() => { setFilter(k); setLimit(30); }} className={`chip shrink-0 ${filter === k ? "chip-active" : ""}`} aria-pressed={filter === k}>
             {label} <span className="opacity-70">{counts[k]}</span>
@@ -240,6 +258,17 @@ export function SolutionsList({ items }: { items: SolutionItem[] }) {
           className="chip ml-auto shrink-0"
         >
           {lang === "hi" ? "EN" : "हिं"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setLimit(Number.MAX_SAFE_INTEGER);
+            setPrinting(true);
+          }}
+          className="chip shrink-0"
+          aria-label="Print solutions or save as PDF"
+        >
+          ⎙ PDF
         </button>
       </div>
       <div className="mt-3 space-y-3">

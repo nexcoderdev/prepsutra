@@ -196,3 +196,19 @@ export function scoreAttempt(
     outcomes,
   };
 }
+
+/**
+ * The questions a mock still shows: drop ids not in `present` (deleted or hidden) and recount each section,
+ * keeping the original order so section boundaries stay right.
+ */
+export function liveLayout(sections: MockSectionInfo[], questionIds: string[], present: Set<string>): { ids: string[]; sections: MockSectionInfo[] } {
+  const secOf = sectionOfIndex(sections, questionIds);
+  const ids = questionIds.filter((id) => present.has(id));
+  const out = sections
+    .map((s) => ({ ...s, count: ids.filter((id) => secOf.get(id)?.id === s.id).length }))
+    .filter((s) => s.count > 0);
+  // keep ids grouped in section order (they already are, unless sections repeat)
+  const order = new Map(out.map((s, i) => [s.id, i]));
+  const sorted = [...ids].sort((a, b) => (order.get(secOf.get(a)!.id) ?? 0) - (order.get(secOf.get(b)!.id) ?? 0));
+  return { ids: sorted, sections: out };
+}

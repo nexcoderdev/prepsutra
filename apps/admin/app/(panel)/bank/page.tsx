@@ -1,11 +1,11 @@
-import { EXAMS, aiConfigured, bankCounts, bankStats, examDeficits } from "@tk/db";
-import { runTopUp, runVideos } from "./actions";
+import { EXAMS, aiConfigured, bankCounts, bankStats, dailyNeuronBudget, examDeficits, neuronsUsedToday, prisma } from "@tk/db";
+import { runClean, runTopUp, runVideos } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export default async function BankPage({ searchParams }: { searchParams: { msg?: string } }) {
-  const [stats, counts] = await Promise.all([bankStats(), bankCounts()]);
+  const [stats, counts, neurons, hidden] = await Promise.all([bankStats(), bankCounts(), neuronsUsedToday(), prisma.question.count({ where: { hidden: true } })]);
   const ai = aiConfigured();
   return (
     <div className="space-y-6">
@@ -20,11 +20,19 @@ export default async function BankPage({ searchParams }: { searchParams: { msg?:
         <p className={`mt-1 text-sm ${ai ? "text-emerald-700" : "text-amber-700"}`}>
           AI Worker: {ai ? "configured" : "not configured — set AI_WORKER_URL and AI_WORKER_KEY (see DEPLOY-MOCK.md). The site keeps serving the existing bank."}
         </p>
+        <p className="mt-1 text-sm text-gray-600">
+          Workers AI today (UTC): <b>{neurons.toLocaleString("en-IN")}</b> / {dailyNeuronBudget().toLocaleString("en-IN")} neurons · {hidden} questions hidden (cleaner + reports)
+        </p>
       </div>
       {searchParams.msg ? <p className="rounded-lg bg-gray-100 px-3 py-2 text-sm">{searchParams.msg}</p> : null}
-      <form action={runVideos}>
-        <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Run video-topics now (2 topics)</button>
-      </form>
+      <div className="flex flex-wrap gap-2">
+        <form action={runVideos}>
+          <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Run video-topics now (2 topics)</button>
+        </form>
+        <form action={runClean}>
+          <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Clean bank now</button>
+        </form>
+      </div>
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-gray-50 text-gray-600">

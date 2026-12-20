@@ -53,16 +53,30 @@ export interface GenerateParams {
   pyqStyle?: boolean;
 }
 
+export interface AiUsage {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  /** Workers AI neurons for this request (free tier: 10,000 per day) */
+  neurons: number;
+  measured: boolean;
+}
+
 export interface GenerateResult {
   questions: QuestionInput[];
   dropped: number;
+  reasons?: string[];
+  usage?: AiUsage;
   error?: string;
 }
+
+/** Neurons for one 5-question /generate call (Llama 4 Scout writes, Llama 3.3 70B checks): measured 250–480 in Dec 2026. */
+export const EST_NEURONS_PER_CALL = 500;
 
 export async function aiGenerate(p: GenerateParams, timeoutMs = 55_000): Promise<GenerateResult> {
   const subjectName = (SUBJECTS as Record<string, { en: string }>)[p.subject]?.en ?? p.subject;
   const topicName = (TOPICS as Record<string, Record<string, { en: string; hi: string }>>)[p.subject]?.[p.topic];
-  const r = await post<{ ok: boolean; questions?: unknown; dropped?: number; error?: string }>(
+  const r = await post<{ ok: boolean; questions?: unknown; dropped?: number; reasons?: string[]; usage?: AiUsage; error?: string }>(
     "/generate",
     {
       exam: p.examName,
@@ -80,7 +94,12 @@ export async function aiGenerate(p: GenerateParams, timeoutMs = 55_000): Promise
   if (!r.data.ok) return { questions: [], dropped: 0, error: r.data.error ?? "worker returned ok=false" };
   // Defence in depth: validate again on our side.
   const v = validateGenerated(r.data.questions ?? []);
-  return { questions: v.valid, dropped: (r.data.dropped ?? 0) + v.dropped.length };
+  return {
+    questions: v.valid,
+    dropped: (r.data.dropped ?? 0) + v.dropped.length,
+    reasons: [...(r.data.reasons ?? []), ...v.dropped.map((d) => d.reason)].slice(0, 20),
+    usage: r.data.usage,
+  };
 }
 
 export interface TopicHit {

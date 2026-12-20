@@ -17,7 +17,11 @@ import {
   type Lang,
   type Progress,
 } from "@/lib/store";
-import { DIFF_LABEL, OPTION_LETTERS, TONE_CLASS, fmtClock, fmtMarks, sourceBadge, type SourceT } from "./labels";
+import { DIFF_LABEL, OPTION_LETTERS, TONE_CLASS, fmtClock, fmtDur, fmtMarks, sourceBadge, type SourceT } from "./labels";
+import { MathText } from "./MathText";
+import { ReportButton } from "./ReportButton";
+import { Scratchpad } from "./Scratchpad";
+import { Calculator } from "./Calculator";
 
 export interface TestQuestion {
   id: string;
@@ -64,7 +68,21 @@ export interface TestMock {
 
 type Phase = "intro" | "test" | "submitting" | "error";
 
-export function TestRunner({ mock, questions, examName, examNameHi, topupExam }: { mock: TestMock; questions: TestQuestion[]; examName: string; examNameHi: string; topupExam: string | null }) {
+export function TestRunner({
+  mock,
+  questions,
+  examName,
+  examNameHi,
+  topupExam,
+  calculatorAllowed = false,
+}: {
+  mock: TestMock;
+  questions: TestQuestion[];
+  examName: string;
+  examNameHi: string;
+  topupExam: string | null;
+  calculatorAllowed?: boolean;
+}) {
   const router = useRouter();
 
   // ---- static structure -------------------------------------------------
@@ -101,7 +119,12 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
   const [confirm, setConfirm] = useState<null | "paper" | "submit">(null);
   const [error, setError] = useState<string | null>(null);
   const [resume, setResume] = useState<Progress | null>(null);
+  const [scratch, setScratch] = useState(false);
+  const [calc, setCalc] = useState(false);
+  const [qTick, setQTick] = useState(0);
+  const [slide, setSlide] = useState<"l" | "r" | null>(null);
   const timeMs = useRef<Record<string, number>>({});
+  const touch = useRef<{ x: number; y: number; t: number } | null>(null);
   const lastTick = useRef<number>(0);
   const submitting = useRef(false);
 
@@ -135,6 +158,19 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
   useEffect(() => {
     if (phase === "test") saveProgress(mock.id, snapshot());
   }, [phase, mock.id, snapshot]);
+  // Also save when the tab is hidden or closed (phone lock, app switch), so a reload resumes exactly here.
+  const snapRef = useRef(snapshot);
+  snapRef.current = snapshot;
+  useEffect(() => {
+    if (phase !== "test") return;
+    const save = () => saveProgress(mock.id, snapRef.current());
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", save);
+    };
+  }, [phase, mock.id]);
 
   // ---- timer ------------------------------------------------------------
   const submitRef = useRef<() => void>(() => undefined);
@@ -150,6 +186,7 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
         const id = questions[idxRef.current]?.id;
         if (id) timeMs.current[id] = (timeMs.current[id] ?? 0) + delta;
       }
+      setQTick((n) => n + 1);
       setRemaining((r) => {
         const next = r - delta / 1000;
         if (next <= 0) {
@@ -170,6 +207,7 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
   const go = useCallback(
     (i: number) => {
       if (!paperIdx.includes(i)) return;
+      setSlide(i > idxRef.current ? "l" : i < idxRef.current ? "r" : null);
       setIdx(i);
       setVisited((v) => (v.has(questions[i]!.id) ? v : new Set(v).add(questions[i]!.id)));
       setPaletteOpen(false);
@@ -195,7 +233,8 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
 
   const start = (fromResume: boolean) => {
     if (fromResume && resume) {
-      const elapsed = (Date.now() - resume.savedAt) / 1000;
+      // Like a real CBT after a disconnection, time away from the test (beyond 30 s) is not charged.
+      const elapsed = Math.min(30, Math.max(0, (Date.now() - resume.savedAt) / 1000));
       setAnswers(resume.answers);
       setMarked(new Set(resume.marked));
       setVisited(new Set(resume.visited));
@@ -331,50 +370,136 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
     setQLang({});
   };
 
+  // Submit again by itself when the connection comes back (answers are already saved on the device).
+  useEffect(() => {
+    if (phase !== "error") return;
+    const retry = () => void submitRef.current();
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [phase]);
+
+  // ---- swipe left / right between questions (mobile) --------------------
+  const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (t) touch.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const start = touch.current;
+    touch.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Date.now() - start.t < 600 && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+      if (dx < 0) next();
+      else prev();
+    }
+  };
+
+  // Keep the active section tab in view when moving across sections.
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = tabsRef.current?.querySelector<HTMLElement>(`[data-sec="${sec.id}"]`);
+    el?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [sec.id, phase]);
+
   const qText = curLang === "hi" ? q.questionHi : q.questionEn;
   const opts = curLang === "hi" ? q.optionsHi : q.optionsEn;
   const badge = sourceBadge(q);
   const lowTime = remaining < 60;
   const sectionTabs = mock.sections.filter((s) => papers[paper]!.sectionIds.includes(s.id));
   const firstOfSection = (sid: string) => paperIdx.find((i) => sectionOf[i]!.id === sid);
+  const answeredIn = (sid: string) => paperIdx.filter((i) => sectionOf[i]!.id === sid && answers[questions[i]!.id] != null).length;
+  const totalIn = (sid: string) => paperIdx.filter((i) => sectionOf[i]!.id === sid).length;
+  const paperAnswered = paperIdx.filter((i) => answers[questions[i]!.id] != null).length;
+  const qSec = Math.floor((timeMs.current[q.id] ?? 0) / 1000);
+  void qTick;
 
   // ---- render -----------------------------------------------------------
   return (
     <div className="ps-test fixed inset-0 z-50 flex flex-col overflow-hidden" data-theme={theme}>
-      {/* Top bar */}
-      <div className="flex items-center gap-2 border-b border-[var(--t-border)] bg-[var(--t-panel)] px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">{lang === "hi" ? mock.titleHi : mock.title}</p>
-          <p className="truncate text-[11px] text-[var(--t-muted)]">
-            {lang === "hi" ? examNameHi : examName}
-            {multiPaper && phase === "test" ? ` · ${lang === "hi" ? papers[paper]!.nameHi : papers[paper]!.name}` : ""}
-          </p>
+      {/* Sticky header: title, timer, language, theme, palette */}
+      <header className="ps-head relative z-20 border-b border-[var(--t-border)]">
+        <div className="flex items-center gap-2 px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-semibold leading-tight">{lang === "hi" ? mock.titleHi : mock.title}</p>
+            <p className="truncate text-[11px] text-[var(--t-muted)]">
+              {lang === "hi" ? examNameHi : examName}
+              {multiPaper && phase === "test" ? ` · ${lang === "hi" ? papers[paper]!.nameHi : papers[paper]!.name}` : ""}
+            </p>
+          </div>
+          {phase === "test" ? (
+            <span className={`ps-timer ${lowTime ? "ps-timer-low" : ""}`} role="timer" aria-label="Time left">
+              <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <circle cx="12" cy="13" r="8" />
+                <path d="M12 9v4l2.5 2.5M9 2h6" />
+              </svg>
+              {fmtClock(remaining)}
+            </span>
+          ) : null}
+          <button type="button" onClick={flipLang} className="ps-icon-btn text-[11px] font-bold" aria-label="Switch language for all questions">
+            {lang === "hi" ? "अ/A" : "A/अ"}
+          </button>
+          <button type="button" onClick={flipTheme} className="ps-icon-btn" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
+            {theme === "dark" ? (
+              <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+              </svg>
+            ) : (
+              <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+              </svg>
+            )}
+          </button>
+          {phase === "test" ? (
+            <button type="button" onClick={() => setPaletteOpen(true)} className="ps-icon-btn gap-1 px-2.5 text-[12px] font-bold lg:hidden" aria-label="Open question palette">
+              <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              {totalAnswered}/{questions.length}
+            </button>
+          ) : null}
         </div>
         {phase === "test" ? (
-          <span
-            className={`rounded-lg px-2.5 py-1 font-mono text-sm font-bold tabular-nums ${lowTime ? "animate-pulse bg-rose-500/20 text-rose-400" : "bg-[var(--t-panel-2)]"}`}
-            role="timer"
-            aria-label="Time left"
-          >
-            <svg aria-hidden viewBox="0 0 24 24" className="-mt-0.5 mr-1 inline h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-              <circle cx="12" cy="13" r="8" />
-              <path d="M12 9v4l2.5 2.5M9 2h6" />
-            </svg>
-            {fmtClock(remaining)}
-          </span>
+          <>
+            {/* Overall progress of this paper */}
+            <div className="h-[3px] w-full bg-[var(--t-panel-2)]" aria-hidden>
+              <div className="ps-progress h-full transition-[width] duration-300" style={{ width: `${(paperAnswered / Math.max(1, paperIdx.length)) * 100}%` }} />
+            </div>
+            {/* Section tabs with per-section progress */}
+            <div ref={tabsRef} className="ps-scroll-x flex gap-1.5 overflow-x-auto px-2 py-2" role="tablist" aria-label="Sections">
+              {sectionTabs.map((s) => {
+                const activeTab = s.id === sec.id;
+                const done = answeredIn(s.id);
+                const total = totalIn(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab}
+                    onClick={() => {
+                      const f = firstOfSection(s.id);
+                      if (f !== undefined) go(f);
+                    }}
+                    data-sec={s.id}
+                    className={`ps-sec-tab ${activeTab ? "ps-sec-tab-on" : ""}`}
+                  >
+                    <span className="max-w-[9.5rem] truncate">{lang === "hi" ? s.nameHi : s.name}</span>
+                    <span className="ps-sec-count">
+                      {done}/{total}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
         ) : null}
-        <button type="button" onClick={flipLang} className="rounded-lg border border-[var(--t-border)] px-2 py-1 text-xs font-semibold" aria-label="Switch language for all questions">
-          {lang === "hi" ? "हिं → EN" : "EN → हिं"}
-        </button>
-        <button type="button" onClick={flipTheme} className="rounded-lg border border-[var(--t-border)] px-2 py-1 text-xs" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
-          {theme === "dark" ? "☀︎" : "☾"}
-        </button>
-        {phase === "test" ? (
-          <button type="button" onClick={() => setPaletteOpen(true)} className="rounded-lg border border-[var(--t-border)] px-2 py-1 text-xs font-semibold lg:hidden" aria-label="Open question palette">
-            ▦ {totalAnswered}/{questions.length}
-          </button>
-        ) : null}
-      </div>
+      </header>
 
       {phase === "intro" ? (
         <Intro
@@ -383,6 +508,7 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
           questions={questions.length}
           lang={lang}
           resume={resume}
+          calculatorAllowed={calculatorAllowed}
           onStart={start}
           onExit={() => router.back()}
         />
@@ -398,7 +524,9 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
           ) : (
             <div className="max-w-sm">
               <p className="text-lg font-semibold">जमा नहीं हो पाया · Could not submit</p>
-              <p className="mt-2 text-sm text-[var(--t-muted)]">{error}. आपके उत्तर इस डिवाइस पर सुरक्षित हैं। Your answers are saved on this device.</p>
+              <p className="mt-2 text-sm text-[var(--t-muted)]">
+                {error}. आपके उत्तर इस डिवाइस पर सुरक्षित हैं; इंटरनेट लौटते ही अपने आप फिर से जमा होंगे। Your answers are saved on this device and will be re-sent when you are back online.
+              </p>
               <button type="button" onClick={() => void submit()} className="mt-4 rounded-xl bg-[var(--t-accent)] px-5 py-3 font-semibold text-[var(--t-accent-ink)]">
                 फिर से जमा करें · Retry submit
               </button>
@@ -409,136 +537,114 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
 
       {phase === "test" ? (
         <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-            {/* Section tabs */}
-            <div className="flex gap-1 overflow-x-auto border-b border-[var(--t-border)] px-2 py-1.5" role="tablist" aria-label="Sections">
-              {sectionTabs.map((s) => {
-                const activeTab = s.id === sec.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab}
-                    onClick={() => {
-                      const f = firstOfSection(s.id);
-                      if (f !== undefined) go(f);
-                    }}
-                    className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold ${activeTab ? "bg-[var(--t-accent)] text-[var(--t-accent-ink)]" : "bg-[var(--t-panel-2)] text-[var(--t-muted)]"}`}
-                  >
-                    {lang === "hi" ? s.nameHi : s.name}
-                  </button>
-                );
-              })}
-            </div>
-
+          <div className="relative flex min-w-0 flex-1 flex-col">
             {/* Question */}
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-28 pt-3 sm:px-6">
-              <div className="mx-auto max-w-3xl">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--t-muted)]">
-                  <span className="rounded-md bg-[var(--t-panel-2)] px-2 py-0.5 font-bold text-[var(--t-text)]">
-                    Q {posInPaper + 1}/{paperIdx.length}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-32 pt-3 sm:px-6" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+              <div key={q.id} className={`mx-auto max-w-3xl ${slide === "l" ? "ps-in-left" : slide === "r" ? "ps-in-right" : ""}`}>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--t-muted)]">
+                  <span className="ps-qno">
+                    Q{posInPaper + 1}
+                    <span className="font-medium text-[var(--t-muted)]">/{paperIdx.length}</span>
                   </span>
-                  <span>
-                    +{fmtMarks(sec.marks)} / −{fmtMarks(sec.negative)}
+                  <span className="ps-chip">
+                    <b className="text-emerald-500">+{fmtMarks(sec.marks)}</b>
+                    {sec.negative ? <b className="ml-1 text-rose-500">−{fmtMarks(sec.negative)}</b> : null}
                   </span>
-                  <span className={DIFF_LABEL[q.difficulty]?.cls}>{lang === "hi" ? DIFF_LABEL[q.difficulty]?.hi : DIFF_LABEL[q.difficulty]?.en}</span>
+                  <span className={`ps-chip ${DIFF_LABEL[q.difficulty]?.cls ?? ""}`}>{lang === "hi" ? DIFF_LABEL[q.difficulty]?.hi : DIFF_LABEL[q.difficulty]?.en}</span>
                   <span className={`badge ${TONE_CLASS[badge.tone]}`}>{lang === "hi" ? badge.textHi : badge.text}</span>
+                  <span className="ps-chip tabular-nums" title="Time on this question">
+                    ⏱ {fmtDur(qSec)}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setQLang((m) => ({ ...m, [q.id]: curLang === "hi" ? "en" : "hi" }))}
-                    className="ml-auto rounded-md border border-[var(--t-border)] px-2 py-0.5 font-semibold text-[var(--t-text)]"
+                    className="ps-mini-btn"
                     aria-label="Switch language for this question"
                   >
-                    {curLang === "hi" ? "View in English" : "हिंदी में देखें"}
+                    {curLang === "hi" ? "English" : "हिंदी"}
                   </button>
+                  <button type="button" onClick={() => setScratch(true)} className="ps-mini-btn" aria-label="Open rough work sheet">
+                    ✎ {lang === "hi" ? "रफ़" : "Rough"}
+                  </button>
+                  {calculatorAllowed ? (
+                    <button type="button" onClick={() => setCalc((c) => !c)} className={`ps-mini-btn ${calc ? "ps-mini-on" : ""}`} aria-pressed={calc}>
+                      ⌗ Calc
+                    </button>
+                  ) : null}
+                  <ReportButton qid={q.id} mockId={mock.id} className="ps-mini-btn ml-auto" />
                 </div>
-                <h2 className="mt-3 whitespace-pre-line text-[17px] font-medium leading-relaxed sm:text-lg" lang={curLang}>
-                  {qText}
-                </h2>
+                <MathText as="h2" text={qText} lang={curLang} className="ps-question mt-3" />
                 <div className="mt-4 grid gap-2.5" role="radiogroup" aria-label="Options">
                   {opts.map((o, i) => {
                     const sel = answers[q.id] === i;
                     return (
-                      <button
-                        key={i}
-                        type="button"
-                        role="radio"
-                        aria-checked={sel}
-                        onClick={() => choose(i)}
-                        className={`flex min-h-[52px] items-start gap-3 rounded-xl border px-3 py-3 text-left text-[15px] transition ${
-                          sel ? "border-[var(--t-accent)] bg-[var(--t-opt-sel)]" : "border-[var(--t-border)] bg-[var(--t-opt)] hover:border-[var(--t-accent)]"
-                        }`}
-                        lang={curLang}
-                      >
-                        <span
-                          className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-bold ${
-                            sel ? "border-[var(--t-accent)] bg-[var(--t-accent)] text-[var(--t-accent-ink)]" : "border-[var(--t-border)]"
-                          }`}
-                        >
-                          {OPTION_LETTERS[i]}
-                        </span>
-                        <span className="pt-0.5">{o}</span>
+                      <button key={i} type="button" role="radio" aria-checked={sel} onClick={() => choose(i)} className={`ps-opt ${sel ? "ps-opt-on" : ""}`} lang={curLang}>
+                        <span className="ps-opt-key">{OPTION_LETTERS[i]}</span>
+                        <MathText text={o} className="min-w-0 flex-1 pt-[3px] [overflow-wrap:anywhere]" />
+                        {sel ? (
+                          <svg aria-hidden viewBox="0 0 24 24" className="mt-1 h-4 w-4 shrink-0 text-[var(--t-accent)]" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M5 12l5 5L20 7" />
+                          </svg>
+                        ) : null}
                       </button>
                     );
                   })}
                 </div>
+                {marked.has(q.id) ? <p className="mt-3 text-xs font-semibold text-violet-500">★ रिव्यू के लिए चिह्नित · Marked for review</p> : null}
                 <p className="mt-6 hidden text-[11px] text-[var(--t-muted)] lg:block">Keys: 1–4 / A–D choose · ← → navigate · M mark for review</p>
+                <p className="mt-6 text-center text-[11px] text-[var(--t-muted)] lg:hidden">← स्वाइप करें · swipe for next / previous →</p>
               </div>
             </div>
 
             {/* Bottom actions */}
-            <div className="absolute inset-x-0 bottom-0 border-t border-[var(--t-border)] bg-[var(--t-solid)] px-2 py-2 lg:right-72">
+            <div className="ps-bottom absolute inset-x-0 bottom-0 z-10 border-t border-[var(--t-border)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
               <div className="mx-auto flex max-w-3xl items-center gap-1.5">
-                <button type="button" onClick={prev} disabled={posInPaper <= 0} className="rounded-xl border border-[var(--t-border)] px-3 py-3 text-sm font-semibold disabled:opacity-40" aria-label="Previous">
+                <button type="button" onClick={prev} disabled={posInPaper <= 0} className="ps-act w-11 shrink-0 disabled:opacity-35" aria-label="Previous question">
                   ‹
                 </button>
-                <button type="button" onClick={clear} className="rounded-xl border border-[var(--t-border)] px-3 py-3 text-xs font-semibold sm:text-sm">
-                  साफ़ करें<span className="hidden sm:inline"> · Clear</span>
+                <button type="button" onClick={clear} className="ps-act shrink-0 px-3 text-xs">
+                  {lang === "hi" ? "साफ़" : "Clear"}
                 </button>
-                <button
-                  type="button"
-                  onClick={markAndNext}
-                  className={`flex-1 rounded-xl border px-2 py-3 text-xs font-semibold sm:text-sm ${marked.has(q.id) ? "border-violet-400 bg-violet-500/20 text-violet-300" : "border-[var(--t-border)]"}`}
-                >
-                  रिव्यू + आगे<span className="hidden sm:inline"> · Mark &amp; Next</span>
+                <button type="button" onClick={markAndNext} className={`ps-act flex-1 text-xs ${marked.has(q.id) ? "ps-act-mark" : ""}`}>
+                  {lang === "hi" ? "रिव्यू + आगे" : "Mark & Next"}
                 </button>
                 {posInPaper < paperIdx.length - 1 ? (
-                  <button type="button" onClick={next} className="flex-1 rounded-xl bg-[var(--t-accent)] px-2 py-3 text-xs font-bold text-[var(--t-accent-ink)] sm:text-sm">
-                    सेव + आगे<span className="hidden sm:inline"> · Save &amp; Next</span>
+                  <button type="button" onClick={next} className="ps-act ps-act-primary flex-[1.3] text-xs">
+                    {lang === "hi" ? "सेव + आगे" : "Save & Next"} ›
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")}
-                    className="flex-1 rounded-xl bg-emerald-500 px-2 py-3 text-xs font-bold text-white sm:text-sm"
-                  >
-                    {paper < papers.length - 1 ? "अगला पेपर · Next paper" : "जमा करें · Submit"}
+                  <button type="button" onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")} className="ps-act ps-act-submit flex-[1.3] text-xs">
+                    {paper < papers.length - 1 ? (lang === "hi" ? "अगला पेपर" : "Next paper") : lang === "hi" ? "जमा करें" : "Submit"}
                   </button>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Palette: sidebar on desktop, bottom sheet on mobile */}
-          <aside
-            className={`${paletteOpen ? "fixed inset-x-0 bottom-0 z-50 max-h-[78vh] rounded-t-2xl" : "hidden"} flex-col border-l border-[var(--t-border)] bg-[var(--t-solid)] lg:static lg:flex lg:max-h-none lg:w-72 lg:rounded-none`}
-            aria-label="Question palette"
-          >
-            <div className="flex items-center justify-between border-b border-[var(--t-border)] px-3 py-2">
-              <p className="text-sm font-semibold">प्रश्न पैलेट · Palette</p>
-              <button type="button" onClick={() => setPaletteOpen(false)} className="rounded-md px-2 py-1 text-sm lg:hidden" aria-label="Close palette">
+          {/* Palette: sidebar on desktop, solid bottom sheet on mobile */}
+          <aside className={`ps-palette ${paletteOpen ? "ps-palette-open" : ""} flex-col lg:static lg:flex lg:w-72`} aria-label="Question palette" aria-hidden={!paletteOpen ? undefined : false}>
+            <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-[var(--t-border)] lg:hidden" aria-hidden />
+            <div className="flex items-center justify-between border-b border-[var(--t-border)] px-4 py-2.5">
+              <p className="text-sm font-bold">प्रश्न पैलेट · Palette</p>
+              <button type="button" onClick={() => setPaletteOpen(false)} className="ps-icon-btn lg:hidden" aria-label="Close palette">
                 ✕
               </button>
             </div>
             <Legend counts={counts} />
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
               {sectionTabs.map((s) => {
                 const list = paperIdx.filter((i) => sectionOf[i]!.id === s.id);
                 return (
                   <div key={s.id} className="mt-3">
-                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--t-muted)]">{lang === "hi" ? s.nameHi : s.name}</p>
-                    <div className="grid grid-cols-6 gap-1.5">
+                    <p className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-[var(--t-muted)]">
+                      <span className="truncate">{lang === "hi" ? s.nameHi : s.name}</span>
+                      <span className="tabular-nums">
+                        {answeredIn(s.id)}/{list.length}
+                      </span>
+                    </p>
+                    <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-7 lg:grid-cols-6">
                       {list.map((i) => {
                         const st = statusOf(questions[i]!.id);
                         return (
@@ -546,11 +652,11 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
                             key={i}
                             type="button"
                             onClick={() => go(i)}
-                            className={`relative h-9 rounded-lg text-xs font-bold ${PALETTE_CLASS[st]} ${i === idx ? "ring-2 ring-[var(--t-accent)] ring-offset-1 ring-offset-[var(--t-panel)]" : ""}`}
+                            className={`relative h-9 rounded-lg text-xs font-bold ${PALETTE_CLASS[st]} ${i === idx ? "ring-2 ring-[var(--t-accent)] ring-offset-2 ring-offset-[var(--t-solid)]" : ""}`}
                             aria-label={`Question ${paperIdx.indexOf(i) + 1}: ${st}`}
                           >
                             {paperIdx.indexOf(i) + 1}
-                            {st === "answered-marked" ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400" /> : null}
+                            {st === "answered-marked" ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[var(--t-solid)]" /> : null}
                           </button>
                         );
                       })}
@@ -559,45 +665,39 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
                 );
               })}
             </div>
-            <div className="border-t border-[var(--t-border)] p-3">
-              <button
-                type="button"
-                onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")}
-                className="w-full rounded-xl bg-emerald-500 px-3 py-3 text-sm font-bold text-white"
-              >
+            <div className="border-t border-[var(--t-border)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <button type="button" onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")} className="ps-act ps-act-submit w-full text-sm">
                 {paper < papers.length - 1 ? "यह पेपर जमा करें · Submit paper" : "टेस्ट जमा करें · Submit test"}
               </button>
             </div>
           </aside>
-          {paletteOpen ? <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setPaletteOpen(false)} aria-hidden /> : null}
+          {paletteOpen ? <div className="ps-backdrop fixed inset-0 z-40 lg:hidden" onClick={() => setPaletteOpen(false)} aria-hidden /> : null}
+          {scratch ? <Scratchpad qid={q.id} theme={theme} onClose={() => setScratch(false)} /> : null}
+          {calc && calculatorAllowed ? <Calculator onClose={() => setCalc(false)} /> : null}
         </div>
       ) : null}
 
       {confirm ? (
-        <div className="fixed inset-0 z-[60] grid place-items-end bg-black/60 p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="confirm-h">
-          <div className="w-full max-w-md rounded-2xl border border-[var(--t-border)] bg-[var(--t-solid)] p-5 text-[var(--t-text)]">
+        <div className="ps-backdrop fixed inset-0 z-[60] grid place-items-end p-3 sm:place-items-center" role="dialog" aria-modal="true" aria-labelledby="confirm-h">
+          <div className="ps-sheet w-full max-w-md rounded-2xl border p-5">
             <h3 id="confirm-h" className="text-lg font-bold">
               {confirm === "paper" ? "यह पेपर जमा करें? · Submit this paper?" : "टेस्ट जमा करें? · Submit the test?"}
             </h3>
             <p className="mt-1 text-sm text-[var(--t-muted)]">
-              {confirm === "paper" ? "जमा करने के बाद इस पेपर पर वापस नहीं जा सकते। You cannot return to this paper." : "जमा करने के बाद उत्तर नहीं बदले जा सकते।"}
+              {confirm === "paper" ? "जमा करने के बाद इस पेपर पर वापस नहीं जा सकते। You cannot return to this paper." : "जमा करने के बाद उत्तर नहीं बदले जा सकते। Answers cannot be changed after submitting."}
             </p>
             <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
-              <Stat k="उत्तर दिए · Answered" v={counts.answered! + counts["answered-marked"]!} />
-              <Stat k="रिव्यू · Marked" v={counts.marked! + counts["answered-marked"]!} />
-              <Stat k="छोड़े · Not answered" v={counts["not-answered"]!} />
+              <Stat k="उत्तर दिए · Answered" v={counts.answered! + counts["answered-marked"]!} tone="text-emerald-500" />
+              <Stat k="रिव्यू · Marked" v={counts.marked! + counts["answered-marked"]!} tone="text-violet-500" />
+              <Stat k="छोड़े · Not answered" v={counts["not-answered"]!} tone="text-rose-500" />
               <Stat k="नहीं देखे · Not visited" v={counts["not-visited"]!} />
             </dl>
             <div className="mt-5 flex gap-2">
-              <button type="button" onClick={() => setConfirm(null)} className="flex-1 rounded-xl border border-[var(--t-border)] px-3 py-3 text-sm font-semibold">
+              <button type="button" onClick={() => setConfirm(null)} className="ps-act flex-1 text-sm">
                 वापस · Back
               </button>
-              <button
-                type="button"
-                onClick={() => (confirm === "paper" ? nextPaper() : void submit())}
-                className="flex-1 rounded-xl bg-emerald-500 px-3 py-3 text-sm font-bold text-white"
-              >
-                हाँ, जमा करें · Yes, submit
+              <button type="button" onClick={() => (confirm === "paper" ? nextPaper() : void submit())} className="ps-act ps-act-submit flex-1 text-sm">
+                हाँ, जमा करें · Submit
               </button>
             </div>
           </div>
@@ -609,10 +709,10 @@ export function TestRunner({ mock, questions, examName, examNameHi, topupExam }:
 
 const PALETTE_CLASS: Record<string, string> = {
   answered: "bg-emerald-500 text-white",
-  "answered-marked": "bg-violet-500 text-white",
-  marked: "bg-violet-500/80 text-white",
-  "not-answered": "bg-rose-500/85 text-white",
-  "not-visited": "bg-[var(--t-panel-2)] text-[var(--t-muted)] border border-[var(--t-border)]",
+  "answered-marked": "bg-violet-600 text-white",
+  marked: "bg-violet-500 text-white",
+  "not-answered": "bg-rose-500 text-white",
+  "not-visited": "bg-[var(--t-panel-2)] text-[var(--t-text)] border border-[var(--t-border)]",
 };
 
 function Legend({ counts }: { counts: Record<string, number> }) {
@@ -624,7 +724,7 @@ function Legend({ counts }: { counts: Record<string, number> }) {
     ["not-visited", "नहीं देखा", "Not visited"],
   ];
   return (
-    <ul className="grid grid-cols-2 gap-1.5 px-3 pt-3 text-[11px]">
+    <ul className="grid grid-cols-2 gap-1.5 px-4 pt-3 text-[11px]">
       {items.map(([k, hi, en]) => (
         <li key={k} className="flex items-center gap-1.5">
           <span className={`grid h-5 min-w-[20px] place-items-center rounded px-1 text-[10px] font-bold ${PALETTE_CLASS[k]}`}>{counts[k] ?? 0}</span>
@@ -637,11 +737,11 @@ function Legend({ counts }: { counts: Record<string, number> }) {
   );
 }
 
-function Stat({ k, v }: { k: string; v: number }) {
+function Stat({ k, v, tone }: { k: string; v: number; tone?: string }) {
   return (
-    <div className="rounded-lg bg-[var(--t-panel-2)] px-3 py-2">
+    <div className="rounded-xl bg-[var(--t-panel-2)] px-3 py-2">
       <dt className="text-[11px] text-[var(--t-muted)]">{k}</dt>
-      <dd className="text-lg font-bold tabular-nums">{v}</dd>
+      <dd className={`text-xl font-bold tabular-nums ${tone ?? ""}`}>{v}</dd>
     </div>
   );
 }
@@ -652,6 +752,7 @@ function Intro({
   questions,
   lang,
   resume,
+  calculatorAllowed,
   onStart,
   onExit,
 }: {
@@ -660,6 +761,7 @@ function Intro({
   questions: number;
   lang: Lang;
   resume: Progress | null;
+  calculatorAllowed: boolean;
   onStart: (resume: boolean) => void;
   onExit: () => void;
 }) {
@@ -668,7 +770,8 @@ function Intro({
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6">
       <div className="mx-auto max-w-2xl">
-        <h1 className="text-2xl font-bold">{lang === "hi" ? mock.titleHi : mock.title}</h1>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--t-accent)]">निर्देश · Instructions</p>
+        <h1 className="mt-1 text-2xl font-bold leading-tight">{lang === "hi" ? mock.titleHi : mock.title}</h1>
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-xl bg-[var(--t-panel-2)] p-3">
             <p className="text-xl font-bold">{questions}</p>
@@ -719,7 +822,15 @@ function Intro({
           )}
           <li>{negative ? "गलत उत्तर पर नेगेटिव मार्किंग है — अंदाज़ा सोच-समझकर लगाएँ।" : "इस टेस्ट में नेगेटिव मार्किंग नहीं है।"}</li>
           <li>हर प्रश्न पर हिंदी/English बदल सकते हैं; ऊपर ☀︎/☾ से लाइट/डार्क थीम। Switch language per question and theme from the top bar.</li>
-          <li>प्रगति इसी डिवाइस पर सेव होती रहती है — पेज बंद हो जाए तो दोबारा खोलकर जारी रखें। Progress is saved on this device.</li>
+          <li>प्रगति इसी डिवाइस पर सेव होती रहती है — पेज बंद हो जाए या नेट चला जाए तो दोबारा खोलकर वहीं से जारी रखें। Progress autosaves on this device; reopen to resume.</li>
+          <li>
+            ✎ रफ़ शीट हर प्रश्न पर उपलब्ध है (उँगली से लिखें)।{" "}
+            {calculatorAllowed
+              ? "इस परीक्षा में ऑन-स्क्रीन कैलकुलेटर मिलता है, इसलिए यहाँ भी है।"
+              : "असली परीक्षा की तरह कैलकुलेटर नहीं है।"}{" "}
+            Rough sheet on every question; {calculatorAllowed ? "the on-screen calculator is on, as in the real exam." : "no calculator, as in the real exam."}
+          </li>
+          <li>प्रश्न में गलती दिखे तो ⚑ Report दबाएँ। Spot a broken question? Tap Report.</li>
           <li>“AI · PYQ pattern” प्रश्न AI द्वारा बने हैं, असली पिछले वर्ष के प्रश्न नहीं। Only “PYQ ####” labels are real past-paper questions.</li>
         </ul>
         <div className="mt-6 flex flex-col gap-2 sm:flex-row">

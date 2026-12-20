@@ -5,7 +5,7 @@
 import { prisma } from "./client";
 import { EXAMS, getExam, idealSecondsPerQuestion, sectionForTopic } from "./exams";
 import { aiConfigured, aiExtractTopics, aiGenerate } from "./ai";
-import { createTrendingMock, insertQuestions } from "./mockbank";
+import { createTrendingMock, dailyNeuronBudget, insertQuestions, neuronsOf, neuronsUsedToday, recordNeurons } from "./mockbank";
 import { isLikelyLesson, isValidChannelId, parseYoutubeFeed, youtubeFeedUrl, type FeedVideo } from "./mock/youtube";
 import { DEFAULT_VIDEO_CHANNELS } from "./constants";
 
@@ -107,10 +107,15 @@ export async function runVideoTopics(opts: { budgetMs: number; maxTopics: number
     stats.topics++;
     const video = batch[h.index]!;
     const exam = (h.examSlug && getExam(h.examSlug)) || EXAMS.find((e) => sectionForTopic(e, h.subject, h.topic)) || EXAMS[0]!;
+    if ((await neuronsUsedToday()) + 2000 > dailyNeuronBudget() * 0.8) {
+      stats.errors.push("daily Workers AI neuron budget reached");
+      break;
+    }
     const r = await aiGenerate(
       { exam: exam.slug, examName: exam.name, subject: h.subject, topic: h.topic, focus: h.focus || video.title, count: 10, pyqStyle: true },
       Math.min(55_000, deadline - Date.now()),
     );
+    await recordNeurons(neuronsOf(r));
     if (r.error) {
       stats.errors.push(`generate ${key}: ${r.error}`);
       continue;

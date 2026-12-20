@@ -67,6 +67,8 @@ export interface ExamDef {
   strategyHi: string[];
   keywords: string[];
   popular?: boolean;
+  /** true only when the real exam gives candidates an on-screen calculator (none of the current exams do) */
+  calculator?: boolean;
 }
 
 export interface ExamSummary {

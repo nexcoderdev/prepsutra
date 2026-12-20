@@ -3,6 +3,7 @@
  * Pure: no DB, no Node APIs — shared by the server, tests and the admin import.
  */
 import type { Diff } from "./assemble";
+import { ensureQuestionMark, normalizeLine, normalizeText, qualityIssue, restoreLineBreaks } from "./quality";
 
 export interface QuestionInput {
   questionHi: string;
@@ -32,9 +33,12 @@ const MAX_Q = 2000;
 const MAX_OPT = 400;
 const MAX_EXPL = 3000;
 
+/** Multi-line text (questions, explanations): line breaks are kept for statements, data rows and series. */
 function str(v: unknown, max: number): string {
-  if (typeof v !== "string") return "";
-  return v.replace(/\s+/g, " ").trim().slice(0, max);
+  return normalizeText(v, max);
+}
+function line(v: unknown, max: number): string {
+  return normalizeLine(v, max);
 }
 function optStr(v: unknown, max: number): string | null {
   const s = str(v, max);
@@ -42,6 +46,9 @@ function optStr(v: unknown, max: number): string | null {
 }
 function strArr(v: unknown, max: number): string[] {
   return Array.isArray(v) ? v.map((x) => (typeof x === "number" ? String(x) : str(x, max))) : [];
+}
+function lineArr(v: unknown, max: number): string[] {
+  return Array.isArray(v) ? v.map((x) => (typeof x === "number" ? String(x) : line(x, max))) : [];
 }
 
 /** Strip "A)", "(b)", "1." style prefixes models like to add to options. */
@@ -91,12 +98,12 @@ export function unwrapQuestionList(raw: unknown): unknown[] {
 export function validateQuestion(raw: unknown, opts: { oneBased?: boolean } = {}): { ok: true; q: QuestionInput } | { ok: false; reason: string } {
   if (!raw || typeof raw !== "object") return { ok: false, reason: "not an object" };
   const o = raw as Record<string, unknown>;
-  const questionEn = str(o.questionEn ?? o.question_en ?? o.question, MAX_Q);
-  const questionHi = str(o.questionHi ?? o.question_hi, MAX_Q);
+  const questionEn = ensureQuestionMark(restoreLineBreaks(str(o.questionEn ?? o.question_en ?? o.question, MAX_Q)));
+  const questionHi = restoreLineBreaks(str(o.questionHi ?? o.question_hi, MAX_Q));
   if (questionEn.length < 5) return { ok: false, reason: "questionEn missing" };
   if (questionHi.length < 3) return { ok: false, reason: "questionHi missing" };
-  const optionsEn = strArr(o.optionsEn ?? o.options_en ?? o.options, MAX_OPT).map(stripOptionLabel);
-  const optionsHi = strArr(o.optionsHi ?? o.options_hi, MAX_OPT).map(stripOptionLabel);
+  const optionsEn = lineArr(o.optionsEn ?? o.options_en ?? o.options, MAX_OPT).map(stripOptionLabel);
+  const optionsHi = lineArr(o.optionsHi ?? o.options_hi, MAX_OPT).map(stripOptionLabel);
   if (optionsEn.length !== 4 || optionsHi.length !== 4) return { ok: false, reason: "need exactly 4 options in both languages" };
   if (optionsEn.some((x) => !x) || optionsHi.some((x) => !x)) return { ok: false, reason: "empty option" };
   if (new Set(optionsEn.map((x) => x.toLowerCase())).size !== 4) return { ok: false, reason: "duplicate options" };
@@ -105,6 +112,8 @@ export function validateQuestion(raw: unknown, opts: { oneBased?: boolean } = {}
   const explanationEn = str(o.explanationEn ?? o.explanation_en ?? o.explanation, MAX_EXPL);
   const explanationHi = str(o.explanationHi ?? o.explanation_hi, MAX_EXPL);
   if (!explanationEn && !explanationHi) return { ok: false, reason: "explanation missing" };
+  const issue = qualityIssue({ questionEn, questionHi, optionsEn, optionsHi, explanationEn });
+  if (issue) return { ok: false, reason: issue };
   const fix4 = (a: string[]) => {
     const out = [0, 1, 2, 3].map((i) => a[i] ?? "");
     out[answerIndex] = "";
@@ -128,7 +137,7 @@ export function validateQuestion(raw: unknown, opts: { oneBased?: boolean } = {}
       wrongReasonsEn: fix4(strArr(o.wrongReasonsEn ?? o.wrongOptionsEn, MAX_OPT * 2)),
       wrongReasonsHi: fix4(strArr(o.wrongReasonsHi ?? o.wrongOptionsHi, MAX_OPT * 2)),
       difficulty: normalizeDifficulty(o.difficulty),
-      subtopic: optStr(o.subtopic, 120),
+      subtopic: line(o.subtopic, 120) || null,
       idealTimeSec: Number.isFinite(ideal) && ideal >= 10 && ideal <= 600 ? Math.round(ideal) : null,
     },
   };

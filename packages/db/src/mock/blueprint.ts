@@ -4,7 +4,7 @@ import type { ExamDef, TopicWeight } from "../exams/types";
 import type { BlueprintSection } from "./assemble";
 import type { MockSectionInfo } from "./score";
 
-export type MockKind = "PYQ" | "AI_MIX" | "TOPIC" | "SECTIONAL" | "TRENDING" | "DAILY";
+export type MockKind = "PYQ" | "AI_MIX" | "TOPIC" | "SECTIONAL" | "TRENDING" | "DAILY" | "RETRY";
 
 export interface MockPaperSpec {
   id: string;

@@ -8,6 +8,6 @@ export { runDiscoveryAgent, enrichSite, collectCandidates, summarize, type Agent
 export { runHealthChecks, checkOne, pingSite, type HealthStats } from "./health";
 export * from "./exams";
 export * from "./mock";
-export { aiConfig, aiConfigured, aiGenerate, aiExtractTopics, type GenerateParams, type TopicHit } from "./ai";
+export { aiConfig, aiConfigured, aiGenerate, aiExtractTopics, EST_NEURONS_PER_CALL, type GenerateParams, type TopicHit, type AiUsage } from "./ai";
 export * from "./mockbank";
 export { runVideoTopics, ensureDefaultChannels, type VideoTopicStats } from "./video";

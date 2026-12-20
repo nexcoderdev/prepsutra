@@ -113,6 +113,7 @@ enum MockType {
   SECTIONAL
   TRENDING
   DAILY
+  RETRY
 }
 
 /// Snapshot of the exam registry (packages/db/src/exams). The TS file is the source of truth; the seed upserts it here.
@@ -164,6 +165,11 @@ model Question {
   correctCount    Int            @default(0)
   totalTimeSec    Int            @default(0)
   timedCount      Int            @default(0)
+  /// Hidden questions never enter new mocks (bank cleaner rule hit, or 2+ user reports).
+  hidden          Boolean        @default(false)
+  /// Why it was hidden: "auto: needs a figure", "reports: 2" …
+  flagReason      String?
+  reportCount     Int            @default(0)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
@@ -173,6 +179,23 @@ model Question {
   @@index([examSlug, source, year])
   @@index([verified, source])
   @@index([createdAt])
+  @@index([hidden, subject])
+}
+
+/// "Report issue" from the test or solutions screen. One report per question per anonymous device.
+model QuestionReport {
+  id         String   @id @default(cuid())
+  questionId String
+  anonId     String
+  reason     String
+  note       String?
+  mockId     String?
+  resolved   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@unique([questionId, anonId])
+  @@index([resolved, createdAt])
+  @@index([questionId])
 }
 
 model Mock {

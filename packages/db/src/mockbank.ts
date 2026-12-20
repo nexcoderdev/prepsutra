@@ -6,11 +6,12 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./client";
 import { EXAMS, getExam, sectionForTopic, sectionSubjects, sectionTotals, idealSecondsPerQuestion, topicLabel } from "./exams";
 import type { ExamDef } from "./exams/types";
-import { aiConfigured, aiGenerate } from "./ai";
-import { assembleMock, type PoolQuestion } from "./mock/assemble";
+import { aiConfigured, aiGenerate, EST_NEURONS_PER_CALL, type GenerateResult } from "./ai";
+import { assembleMock, difficultyMixFor, type DifficultyChoice, type PoolQuestion } from "./mock/assemble";
 import { buildDailySpec, buildMockSpec, istDateKey, type MockRequest, type MockSpec } from "./mock/blueprint";
-import { scoreAttempt, type AnswerInput, type KeyInfo, type MockSectionInfo } from "./mock/score";
+import { liveLayout, scoreAttempt, type AnswerInput, type KeyInfo, type MockSectionInfo, type QuestionOutcome } from "./mock/score";
 import { fnv1a64, questionHash, type QuestionInput } from "./mock/validate";
+import { isVisualTopic, normalizeLine, normalizeText, qualityIssue, restoreLineBreaks } from "./mock/quality";
 
 export type QuestionSourceT = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE";
 
@@ -80,7 +81,7 @@ export async function insertQuestions(items: NewQuestion[]): Promise<{ inserted:
 
 /** Bank size per subject:topic (all sources). */
 export async function bankCounts(): Promise<Map<string, number>> {
-  const rows = await prisma.question.groupBy({ by: ["subject", "topic"], _count: { _all: true } });
+  const rows = await prisma.question.groupBy({ by: ["subject", "topic"], where: { hidden: false }, _count: { _all: true } });
   return new Map(rows.map((r) => [`${r.subject}:${r.topic}`, r._count._all]));
 }
 
@@ -104,7 +105,7 @@ export async function bankStats() {
 async function poolFor(spec: MockSpec): Promise<PoolQuestion[]> {
   const subjects = [...new Set(spec.blueprint.flatMap((b) => b.topics.map((t) => t.subject)))];
   const rows = await prisma.question.findMany({
-    where: { subject: { in: subjects } },
+    where: { subject: { in: subjects }, hidden: false },
     select: { id: true, subject: true, topic: true, examSlug: true, source: true, difficulty: true },
     orderBy: { createdAt: "desc" },
     take: 6000,
@@ -161,7 +162,15 @@ async function persistMock(spec: MockSpec, questionIds: string[][], extra: Parti
   return mock.id;
 }
 
-export async function createMock(examSlug: string, req: MockRequest, opts: { exclude?: string[]; seed?: number } = {}): Promise<CreateMockResult> {
+export interface CreateMockOptions {
+  exclude?: string[];
+  seed?: number;
+  difficulty?: DifficultyChoice;
+  /** When the bank is short, generate the missing questions now (ms budget; 0 = never). */
+  syncBudgetMs?: number;
+}
+
+export async function createMock(examSlug: string, req: MockRequest, opts: CreateMockOptions = {}): Promise<CreateMockResult & { generated?: number; neurons?: number }> {
   const exam = getExam(examSlug);
   if (!exam) return { id: null, questions: 0, expected: 0, shortfall: 0, error: "unknown exam" };
   const spec = buildMockSpec(exam, req);
@@ -170,15 +179,85 @@ export async function createMock(examSlug: string, req: MockRequest, opts: { exc
     examSlug,
     familySlugs: familyOf(exam),
     exclude: opts.exclude,
+    difficultyMix: difficultyMixFor(opts.difficulty),
     seed: opts.seed ?? (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0,
   });
   const expected = spec.sections.reduce((n, s) => n + s.count, 0);
-  const id = await persistMock(
-    spec,
-    result.sections.map((s) => s.questionIds),
-  );
+  const perSection = result.sections.map((s) => [...s.questionIds]);
+  let shortfall = result.shortfall;
+  let generated = 0;
+  let neurons = 0;
+  if (shortfall > 0 && (opts.syncBudgetMs ?? 0) > 0 && aiConfigured()) {
+    const fill = await syncFill(exam, spec, result.sections, opts.syncBudgetMs!, opts.difficulty);
+    fill.ids.forEach((ids, i) => perSection[i]!.push(...ids));
+    generated = fill.inserted;
+    neurons = fill.neurons;
+    shortfall = Math.max(0, shortfall - fill.ids.reduce((n, ids) => n + ids.length, 0));
+  }
+  const id = await persistMock(spec, perSection);
   if (!id) return { id: null, questions: 0, expected, shortfall: expected, error: "question bank is empty for this exam" };
-  return { id, questions: result.questionIds.length, expected, shortfall: result.shortfall };
+  return { id, questions: perSection.reduce((n, x) => n + x.length, 0), expected, shortfall, generated, neurons };
+}
+
+/**
+ * Generate the questions a mock is missing, in parallel, within a time budget (one Worker call ≈ 5 questions ≈ 35 s).
+ * Returns the new ids per section (never more than each section's shortfall).
+ */
+async function syncFill(
+  exam: ExamDef,
+  spec: MockSpec,
+  sections: Array<{ shortfall: number; shortTopics: Record<string, number> }>,
+  budgetMs: number,
+  difficulty?: DifficultyChoice,
+): Promise<{ ids: string[][]; inserted: number; neurons: number }> {
+  const out = sections.map(() => [] as string[]);
+  const used = await neuronsUsedToday();
+  const budget = dailyNeuronBudget();
+  const maxCalls = Math.max(0, Math.min(6, Math.floor((budget - used) / EST_NEURONS_PER_CALL)));
+  const tasks: Array<{ sec: number; subject: string; topic: string; count: number }> = [];
+  sections.forEach((s, i) => {
+    let need = s.shortfall;
+    if (need <= 0) return;
+    const short = Object.entries(s.shortTopics)
+      .map(([k, n]) => ({ subject: k.split(":")[0]!, topic: k.split(":")[1]!, n }))
+      .filter((t) => !isVisualTopic(t.subject, t.topic))
+      .sort((a, b) => b.n - a.n);
+    const fallback = (spec.blueprint[i]?.topics ?? []).filter((t) => !isVisualTopic(t.subject, t.topic)).sort((a, b) => b.weight - a.weight);
+    const list = short.length ? short : fallback.map((t) => ({ subject: t.subject, topic: t.topic, n: 1 }));
+    let j = 0;
+    while (need > 0 && list.length && tasks.length < maxCalls) {
+      const t = list[j % list.length]!;
+      const count = Math.min(5, need + 1);
+      tasks.push({ sec: i, subject: t.subject, topic: t.topic, count });
+      need -= Math.max(1, count - 1);
+      j++;
+    }
+  });
+  if (tasks.length === 0) return { ids: out, inserted: 0, neurons: 0 };
+  const results = await Promise.all(
+    tasks.map((t) =>
+      aiGenerate({ exam: exam.slug, examName: exam.name, subject: t.subject, topic: t.topic, count: t.count, difficulty: difficulty ?? "MIXED", pyqStyle: true }, budgetMs).then(
+        (r) => ({ t, r }),
+        (e: unknown) => ({ t, r: { questions: [], dropped: 0, error: String(e) } as GenerateResult }),
+      ),
+    ),
+  );
+  let inserted = 0;
+  let neurons = 0;
+  for (const { t, r } of results) {
+    neurons += neuronsOf(r);
+    if (isAiLimitError(r.error)) await markNeuronsExhausted();
+    if (r.questions.length === 0) continue;
+    const sectionId = sectionForTopic(exam, t.subject, t.topic)?.id ?? exam.sections[0]!.id;
+    const ins = await insertQuestions(
+      r.questions.map((q) => ({ ...q, idealTimeSec: q.idealTimeSec ?? idealSecondsPerQuestion(exam, sectionId), examSlug: exam.slug, subject: t.subject, topic: t.topic, source: "AI", pyqStyle: true })),
+    );
+    inserted += ins.inserted;
+    const room = sections[t.sec]!.shortfall - out[t.sec]!.length;
+    out[t.sec]!.push(...ins.ids.slice(0, Math.max(0, room)));
+  }
+  if (neurons) await recordNeurons(neurons);
+  return { ids: out, inserted, neurons };
 }
 
 /** One daily quiz per IST day, shared by everyone. Race-safe via the unique dailyKey. */
@@ -265,12 +344,20 @@ function orderByIds<T extends { id: string }>(rows: T[], ids: string[]): T[] {
   return ids.map((id) => m.get(id)).filter((x): x is T => Boolean(x));
 }
 
-/** Mock for the test screen: questions WITHOUT answers or explanations. */
+/** Mock for the test screen: questions WITHOUT answers or explanations. Hidden (reported/broken) questions are left out. */
 export async function getMockForTest(id: string) {
   const mock = await prisma.mock.findUnique({ where: { id } });
   if (!mock) return null;
-  const rows = await prisma.question.findMany({ where: { id: { in: mock.questionIds } }, select: publicQuestionSelect });
-  return { mock, questions: orderByIds(rows as PublicQuestion[], mock.questionIds) };
+  const rows = await prisma.question.findMany({ where: { id: { in: mock.questionIds }, hidden: false }, select: publicQuestionSelect });
+  const layout = liveLayout((mock.sections as unknown as MockSectionInfo[]) ?? [], mock.questionIds, new Set(rows.map((r) => r.id)));
+  const kept = new Set(layout.sections.map((s) => s.id));
+  const papers = (mock.papers as unknown as Array<{ sectionIds: string[] }> | null)
+    ?.map((p) => ({ ...p, sectionIds: p.sectionIds.filter((x) => kept.has(x)) }))
+    .filter((p) => p.sectionIds.length > 0);
+  return {
+    mock: { ...mock, questionIds: layout.ids, sections: layout.sections as unknown as Prisma.JsonValue, papers: (papers?.length ? papers : null) as unknown as Prisma.JsonValue },
+    questions: orderByIds(rows as PublicQuestion[], layout.ids),
+  };
 }
 
 export async function getQuestionsFull(ids: string[]): Promise<FullQuestion[]> {
@@ -297,11 +384,14 @@ export async function submitAttempt(mockId: string, anonId: string, answers: Ans
   if (!mock) return null;
   const keyRows = await prisma.question.findMany({
     where: { id: { in: mock.questionIds } },
-    select: { id: true, answerIndex: true, subject: true, topic: true, difficulty: true },
+    select: { id: true, answerIndex: true, subject: true, topic: true, difficulty: true, hidden: true },
   });
   const keys = new Map<string, KeyInfo>(keyRows.map((k) => [k.id, { answerIndex: k.answerIndex, subject: k.subject, topic: k.topic, difficulty: k.difficulty }]));
-  const sections = (mock.sections as unknown as MockSectionInfo[]) ?? [];
-  const a = scoreAttempt(sections, mock.questionIds, keys, answers);
+  // Score what the test screen showed: hidden questions are dropped unless this person answered them.
+  const answered = new Set(answers.filter((x) => x.choice !== null).map((x) => x.qid));
+  const present = new Set(keyRows.filter((k) => !k.hidden || answered.has(k.id)).map((k) => k.id));
+  const layout = liveLayout((mock.sections as unknown as MockSectionInfo[]) ?? [], mock.questionIds, present);
+  const a = scoreAttempt(layout.sections, layout.ids, keys, answers);
   const safeAnon = anonId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "anon";
   const repeat = await prisma.attempt.findFirst({ where: { mockId, anonId: safeAnon }, select: { id: true } });
   const { outcomes, ...analysis } = a;
@@ -367,7 +457,9 @@ export async function getAttemptResult(id: string) {
     prisma.attempt.count({ where: { mockId: mock.id, score: { lt: attempt.score } } }),
   ]);
   const percentile = total > 1 ? Math.round((below / (total - 1)) * 1000) / 10 : null;
-  return { attempt, mock, questions, totalAttempts: total, percentile };
+  const above = await prisma.attempt.count({ where: { mockId: mock.id, score: { gt: attempt.score } } });
+  const reported = await prisma.questionReport.findMany({ where: { anonId: attempt.anonId, questionId: { in: mock.questionIds } }, select: { questionId: true } });
+  return { attempt, mock, questions, totalAttempts: total, percentile, rank: above + 1, reportedIds: reported.map((r) => r.questionId) };
 }
 
 // ------------------------------------------------------------------ listings
@@ -391,7 +483,7 @@ export async function listTrendingMocks(limit = 12, examSlug?: string) {
 
 export async function examBankSize(exam: ExamDef): Promise<number> {
   const subjects = [...new Set(exam.sections.flatMap(sectionSubjects))];
-  return prisma.question.count({ where: { subject: { in: subjects } } });
+  return prisma.question.count({ where: { subject: { in: subjects }, hidden: false } });
 }
 
 // ------------------------------------------------------------------ PYQ papers
@@ -445,6 +537,49 @@ export async function rebuildPyqMocks(examSlug: string): Promise<number> {
   return n;
 }
 
+// ------------------------------------------------------------------ AI neuron budget
+/** Workers AI free tier is 10,000 neurons/day; override with AI_DAILY_NEURONS on a paid plan. */
+export function dailyNeuronBudget(): number {
+  const n = Number(process.env.AI_DAILY_NEURONS);
+  return Number.isFinite(n) && n > 0 ? n : 10_000;
+}
+
+/** Workers AI resets the free allocation at 00:00 UTC, so the counter is per UTC day. */
+const neuronKey = (day = new Date().toISOString().slice(0, 10)) => `aiNeurons:${day}`;
+
+export async function neuronsUsedToday(): Promise<number> {
+  const row = await prisma.setting.findUnique({ where: { key: neuronKey() } });
+  return typeof row?.value === "number" ? row.value : 0;
+}
+
+/** Adds to today's (IST) neuron counter and returns the new total. */
+export async function recordNeurons(n: number): Promise<number> {
+  if (!n) return neuronsUsedToday();
+  const key = neuronKey();
+  const rows = await prisma.$queryRaw<Array<{ value: unknown }>>`
+    INSERT INTO "Setting" ("key", "value") VALUES (${key}, to_jsonb(${Math.round(n)}::int))
+    ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(COALESCE(("Setting"."value")::text::numeric, 0) + ${Math.round(n)}::int)
+    RETURNING "value"`;
+  return Number(rows[0]?.value ?? n);
+}
+
+/** True when Workers AI refused because the daily free neurons are gone (resets 00:00 UTC). */
+export function isAiLimitError(e: string | undefined): boolean {
+  return Boolean(e && /4006|daily free allocation|neurons|HTTP 429/i.test(e));
+}
+
+/** Mark today's budget as spent so nothing else waits on a Worker that will refuse. */
+export async function markNeuronsExhausted(): Promise<void> {
+  const used = await neuronsUsedToday();
+  const budget = dailyNeuronBudget();
+  if (used < budget) await recordNeurons(budget - used);
+}
+
+export function neuronsOf(r: Pick<GenerateResult, "usage" | "error">): number {
+  if (r.usage?.measured) return r.usage.neurons;
+  return r.error && /HTTP 4\d\d|not configured|HTTP 5\d\d/.test(r.error) ? 0 : EST_NEURONS_PER_CALL;
+}
+
 // ------------------------------------------------------------------ AI top-up
 export const TOPUP_DEFAULTS = { perTopicMin: 8, multiplier: 3 };
 
@@ -455,59 +590,293 @@ export interface TopUpStats {
   inserted: number;
   dropped: number;
   errors: string[];
+  neurons: number;
+  neuronsToday?: number;
+  neuronBudget?: number;
+  topics: string[];
+  dropReasons?: Record<string, number>;
   skipped?: string;
+  stoppedBy?: string;
 }
 
-/** Deficits for one exam: how many more questions each topic needs to reach its target. */
+/** Deficits for one exam: how many more questions each topic needs to reach its target. Picture-only topics are skipped. */
 export function examDeficits(exam: ExamDef, counts: Map<string, number>, cfg = TOPUP_DEFAULTS) {
-  const out: Array<{ subject: string; topic: string; have: number; target: number; sectionId: string }> = [];
+  const out: Array<{ subject: string; topic: string; have: number; target: number; mockNeed: number; sectionId: string }> = [];
   const seen = new Set<string>();
   for (const s of exam.sections) {
-    const total = s.topics.reduce((n, t) => n + t.weight, 0) || 1;
-    for (const t of s.topics) {
+    const live = s.topics.filter((t) => !isVisualTopic(t.subject, t.topic));
+    const total = live.reduce((n, t) => n + t.weight, 0) || 1;
+    for (const t of live) {
       const k = `${t.subject}:${t.topic}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      const target = Math.max(cfg.perTopicMin, Math.ceil((t.weight / total) * s.questions * cfg.multiplier));
+      const mockNeed = Math.ceil((t.weight / total) * s.questions);
+      const target = Math.max(cfg.perTopicMin, mockNeed * cfg.multiplier);
       const have = counts.get(k) ?? 0;
-      if (have < target) out.push({ subject: t.subject, topic: t.topic, have, target, sectionId: s.id });
+      if (have < target) out.push({ subject: t.subject, topic: t.topic, have, target, mockNeed, sectionId: s.id });
     }
   }
   return out.sort((a, b) => a.have / a.target - b.have / b.target);
 }
 
-export async function topUpExams(
-  slugs: string[],
-  opts: { budgetMs: number; maxCalls: number; perCall?: number },
-): Promise<TopUpStats> {
-  const stats: TopUpStats = { exams: [], calls: 0, generated: 0, inserted: 0, dropped: 0, errors: [] };
+export interface BankPriority {
+  key: string;
+  subject: string;
+  topic: string;
+  have: number;
+  target: number;
+  score: number;
+  exam: ExamDef;
+  sectionId: string;
+}
+
+/**
+ * Which topics to generate first across ALL exams. A topic shared by many exams counts once (the bank is shared);
+ * topics that cannot even fill one full mock come first, popular exams weigh double.
+ */
+export function bankPriorities(counts: Map<string, number>, exams: ExamDef[] = EXAMS, cfg = TOPUP_DEFAULTS): BankPriority[] {
+  const by = new Map<string, BankPriority>();
+  for (const exam of exams) {
+    const w = exam.popular ? 2 : 1;
+    for (const d of examDeficits(exam, counts, cfg)) {
+      const key = `${d.subject}:${d.topic}`;
+      const urgent = d.have < d.mockNeed ? 4 * (d.mockNeed - d.have) : 0;
+      const score = w * ((d.target - d.have) / d.target + urgent);
+      const cur = by.get(key);
+      if (!cur) by.set(key, { key, subject: d.subject, topic: d.topic, have: d.have, target: d.target, score, exam, sectionId: d.sectionId });
+      else {
+        cur.score += score;
+        cur.target = Math.max(cur.target, d.target);
+        if (w > (cur.exam.popular ? 2 : 1)) {
+          cur.exam = exam;
+          cur.sectionId = d.sectionId;
+        }
+      }
+    }
+  }
+  return [...by.values()].sort((a, b) => b.score - a.score);
+}
+
+export interface TopUpOptions {
+  budgetMs: number;
+  maxCalls: number;
+  perCall?: number;
+  /** parallel Worker calls (default 3) */
+  concurrency?: number;
+  /** share of the daily neuron budget top-ups may use (default 0.8; the rest is kept for filling mocks live) */
+  neuronShare?: number;
+  /** limit to these exams (default: every exam, most-short first) */
+  slugs?: string[];
+  /** neurons this run may spend (spreads the daily budget over the day's runs) */
+  runNeurons?: number;
+}
+
+/** Grow the bank where it is shortest, within time, call and daily neuron budgets. */
+export async function topUpBank(opts: TopUpOptions): Promise<TopUpStats> {
+  const stats: TopUpStats = { exams: [], calls: 0, generated: 0, inserted: 0, dropped: 0, errors: [], neurons: 0, topics: [], dropReasons: {} };
   if (!aiConfigured()) return { ...stats, skipped: "AI worker not configured (AI_WORKER_URL / AI_WORKER_KEY)" };
   const deadline = Date.now() + opts.budgetMs;
+  const budget = dailyNeuronBudget();
+  const cap = budget * (opts.neuronShare ?? 0.8);
+  let used = await neuronsUsedToday();
+  stats.neuronBudget = budget;
   const counts = await bankCounts();
-  for (const slug of slugs) {
-    const exam = getExam(slug);
-    if (!exam) continue;
-    stats.exams.push(slug);
-    for (const d of examDeficits(exam, counts)) {
-      if (Date.now() > deadline - 20_000 || stats.calls >= opts.maxCalls) return stats;
+  const exams = opts.slugs?.length ? opts.slugs.map((x) => getExam(x)).filter((e): e is ExamDef => Boolean(e)) : EXAMS;
+  stats.exams = exams.map((e) => e.slug);
+  const queue = bankPriorities(counts, exams);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      if (stats.calls >= opts.maxCalls) return void (stats.stoppedBy ??= "maxCalls");
+      if (Date.now() > deadline - Math.min(40_000, opts.budgetMs * 0.5)) return void (stats.stoppedBy ??= "time");
+      if (used + EST_NEURONS_PER_CALL > cap) return void (stats.stoppedBy ??= "daily neuron budget");
+      if (opts.runNeurons !== undefined && stats.neurons + EST_NEURONS_PER_CALL > opts.runNeurons) return void (stats.stoppedBy ??= "this run's neuron share");
+      const d = queue[next++];
+      if (!d) return void (stats.stoppedBy ??= "bank full");
       stats.calls++;
-      const want = Math.min(opts.perCall ?? 8, d.target - d.have);
-      const r = await aiGenerate({ exam: exam.slug, examName: exam.name, subject: d.subject, topic: d.topic, count: want, pyqStyle: true }, Math.min(55_000, deadline - Date.now()));
+      used += EST_NEURONS_PER_CALL; // reserve; corrected below
+      const want = Math.max(3, Math.min(opts.perCall ?? 5, d.target - d.have));
+      const r = await aiGenerate({ exam: d.exam.slug, examName: d.exam.name, subject: d.subject, topic: d.topic, count: want, pyqStyle: true }, Math.min(58_000, deadline - Date.now()));
+      const n = neuronsOf(r);
+      used += n - EST_NEURONS_PER_CALL;
+      stats.neurons += n;
+      for (const reason of r.reasons ?? []) {
+        const k = reason.replace(/\(.*$/, "").slice(0, 60);
+        stats.dropReasons![k] = (stats.dropReasons![k] ?? 0) + 1;
+      }
       if (r.error) {
-        stats.errors.push(`${slug}/${d.subject}:${d.topic}: ${r.error}`);
+        stats.errors.push(`${d.key}: ${r.error}`.slice(0, 200));
+        if (isAiLimitError(r.error)) {
+          await markNeuronsExhausted();
+          return void (stats.stoppedBy = "Workers AI daily limit");
+        }
         continue;
       }
       stats.generated += r.questions.length;
       stats.dropped += r.dropped;
-      const ideal = idealSecondsPerQuestion(exam, d.sectionId);
+      const ideal = idealSecondsPerQuestion(d.exam, d.sectionId);
       const ins = await insertQuestions(
-        r.questions.map((q) => ({ ...q, idealTimeSec: q.idealTimeSec ?? ideal, examSlug: exam.slug, subject: d.subject, topic: d.topic, source: "AI", pyqStyle: true, verified: false })),
+        r.questions.map((q) => ({ ...q, idealTimeSec: q.idealTimeSec ?? ideal, examSlug: d.exam.slug, subject: d.subject, topic: d.topic, source: "AI", pyqStyle: true, verified: false })),
       );
       stats.inserted += ins.inserted;
-      counts.set(`${d.subject}:${d.topic}`, d.have + ins.inserted);
+      stats.topics.push(`${d.exam.slug}/${d.key}+${ins.inserted}`);
+      counts.set(d.key, d.have + ins.inserted);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 3) }, worker));
+  stats.neuronsToday = stats.neurons ? await recordNeurons(stats.neurons) : used;
+  return stats;
+}
+
+/** Back-compat wrapper (admin "Top up now", web background top-up): grow the bank for specific exams. */
+export async function topUpExams(slugs: string[], opts: { budgetMs: number; maxCalls: number; perCall?: number }): Promise<TopUpStats> {
+  return topUpBank({ ...opts, slugs, concurrency: Math.min(3, opts.maxCalls) });
+}
+
+// ------------------------------------------------------------------ bank cleaning
+export interface CleanStats {
+  scanned: number;
+  hidden: number;
+  fixed: number;
+  reasons: Record<string, number>;
+  samples: Array<{ id: string; reason: string; text: string }>;
+}
+
+/**
+ * Scan the AI / trending / sample bank with the same rules as the validator: questions that need a figure, look cut off
+ * or have broken math are hidden (never deleted, so old attempts keep their solutions); fixable text is repaired in place.
+ */
+export async function cleanBank(opts: { maxRows?: number; budgetMs?: number } = {}): Promise<CleanStats> {
+  const stats: CleanStats = { scanned: 0, hidden: 0, fixed: 0, reasons: {}, samples: [] };
+  const deadline = Date.now() + (opts.budgetMs ?? 60_000);
+  let cursor: string | undefined;
+  const toHide = new Map<string, string[]>();
+  for (;;) {
+    if (Date.now() > deadline || stats.scanned >= (opts.maxRows ?? 50_000)) break;
+    const rows = await prisma.question.findMany({
+      where: { hidden: false, source: { in: ["AI", "VIDEO_TOPIC", "SAMPLE"] } },
+      select: { id: true, subject: true, topic: true, questionEn: true, questionHi: true, optionsEn: true, optionsHi: true, explanationEn: true, explanationHi: true },
+      orderBy: { id: "asc" },
+      take: 500,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1]!.id;
+    for (const q of rows) {
+      stats.scanned++;
+      const fixed = {
+        questionEn: restoreLineBreaks(normalizeText(q.questionEn, 2000)),
+        questionHi: restoreLineBreaks(normalizeText(q.questionHi, 2000)),
+        optionsEn: q.optionsEn.map((o) => normalizeLine(o, 400)),
+        optionsHi: q.optionsHi.map((o) => normalizeLine(o, 400)),
+        explanationEn: normalizeText(q.explanationEn, 3000),
+        explanationHi: normalizeText(q.explanationHi, 3000),
+      };
+      const reason = isVisualTopic(q.subject, q.topic) ? "picture-only topic" : qualityIssue(fixed);
+      if (reason) {
+        const k = reason.replace(/\(.*$/, "").trim();
+        stats.reasons[k] = (stats.reasons[k] ?? 0) + 1;
+        toHide.set(k, [...(toHide.get(k) ?? []), q.id]);
+        if (stats.samples.length < 12) stats.samples.push({ id: q.id, reason, text: q.questionEn.slice(0, 120) });
+        continue;
+      }
+      const changed =
+        fixed.questionEn !== q.questionEn ||
+        fixed.questionHi !== q.questionHi ||
+        fixed.explanationEn !== q.explanationEn ||
+        fixed.explanationHi !== q.explanationHi ||
+        fixed.optionsEn.join("|") !== q.optionsEn.join("|") ||
+        fixed.optionsHi.join("|") !== q.optionsHi.join("|");
+      if (changed && fixed.optionsEn.every(Boolean) && fixed.optionsHi.every(Boolean)) {
+        await prisma.question.update({ where: { id: q.id }, data: fixed });
+        stats.fixed++;
+      }
+    }
+  }
+  for (const [reason, ids] of toHide) {
+    for (let i = 0; i < ids.length; i += 500) {
+      const r = await prisma.question.updateMany({ where: { id: { in: ids.slice(i, i + 500) } }, data: { hidden: true, flagReason: `auto: ${reason}`.slice(0, 200) } });
+      stats.hidden += r.count;
     }
   }
   return stats;
+}
+
+// ------------------------------------------------------------------ reports
+export const REPORT_REASONS = ["wrong-answer", "incomplete", "needs-figure", "translation", "typo", "other"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+/** Distinct reports after which a question is hidden from new mocks. */
+export const REPORTS_TO_HIDE = 2;
+
+export async function reportQuestion(input: { questionId: string; anonId: string; reason: string; note?: string; mockId?: string }) {
+  const reason = (REPORT_REASONS as readonly string[]).includes(input.reason) ? input.reason : "other";
+  const anonId = input.anonId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "anon";
+  const q = await prisma.question.findUnique({ where: { id: input.questionId }, select: { id: true } });
+  if (!q) return { ok: false as const, error: "question not found" };
+  try {
+    await prisma.questionReport.create({
+      data: { questionId: q.id, anonId, reason, note: input.note?.slice(0, 500) || null, mockId: input.mockId?.slice(0, 40) || null },
+    });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return { ok: true as const, duplicate: true, hidden: false };
+    throw err;
+  }
+  const updated = await prisma.question.update({ where: { id: q.id }, data: { reportCount: { increment: 1 } }, select: { reportCount: true, hidden: true } });
+  let hidden = updated.hidden;
+  if (!hidden && updated.reportCount >= REPORTS_TO_HIDE) {
+    await prisma.question.update({ where: { id: q.id }, data: { hidden: true, flagReason: `reports: ${updated.reportCount}` } });
+    hidden = true;
+  }
+  return { ok: true as const, duplicate: false, hidden };
+}
+
+export async function listReports(opts: { resolved?: boolean; take?: number } = {}) {
+  const reports = await prisma.questionReport.findMany({
+    where: { resolved: opts.resolved ?? false },
+    orderBy: { createdAt: "desc" },
+    take: opts.take ?? 200,
+  });
+  const qs = await prisma.question.findMany({
+    where: { id: { in: [...new Set(reports.map((r) => r.questionId))] } },
+    select: { id: true, questionEn: true, questionHi: true, optionsEn: true, answerIndex: true, subject: true, topic: true, source: true, hidden: true, reportCount: true, flagReason: true },
+  });
+  const byId = new Map(qs.map((q) => [q.id, q]));
+  return reports.map((r) => ({ ...r, question: byId.get(r.questionId) ?? null }));
+}
+
+// ------------------------------------------------------------------ retry wrong questions
+/** A new mock made of the questions this attempt got wrong (or skipped, when nothing was wrong). */
+export async function createRetryMock(attemptId: string): Promise<{ id: string | null; questions: number; error?: string }> {
+  const attempt = await prisma.attempt.findUnique({ where: { id: attemptId } });
+  if (!attempt) return { id: null, questions: 0, error: "attempt not found" };
+  const mock = await prisma.mock.findUnique({ where: { id: attempt.mockId } });
+  if (!mock) return { id: null, questions: 0, error: "mock not found" };
+  const outcomes = (attempt.answers as unknown as QuestionOutcome[]) ?? [];
+  let pick = outcomes.filter((o) => o.status === "wrong");
+  if (pick.length === 0) pick = outcomes.filter((o) => o.status === "skipped");
+  if (pick.length === 0) return { id: null, questions: 0, error: "nothing to retry — every answer was correct" };
+  const live = new Set((await prisma.question.findMany({ where: { id: { in: pick.map((o) => o.qid) }, hidden: false }, select: { id: true } })).map((r) => r.id));
+  const sections = ((mock.sections as unknown as MockSectionInfo[]) ?? []).map((s) => ({ ...s, ids: pick.filter((o) => o.sectionId === s.id && live.has(o.qid)).map((o) => o.qid) }));
+  const used = sections.filter((s) => s.ids.length > 0);
+  const ids = used.flatMap((s) => s.ids);
+  if (ids.length === 0) return { id: null, questions: 0, error: "those questions are no longer available" };
+  const perQ = mock.durationSec / Math.max(1, mock.questionIds.length);
+  const created = await prisma.mock.create({
+    data: {
+      examSlug: mock.examSlug,
+      type: "RETRY",
+      title: `Retry wrong · ${mock.title}`.slice(0, 180),
+      titleHi: `गलत प्रश्न दोबारा · ${mock.titleHi}`.slice(0, 180),
+      questionIds: ids,
+      sections: used.map(({ ids: x, ...s }) => ({ ...s, count: x.length })) as unknown as Prisma.InputJsonValue,
+      papers: Prisma.JsonNull,
+      durationSec: Math.max(120, Math.round((perQ * ids.length) / 60) * 60),
+      topic: mock.topic,
+      sourceRef: attempt.id,
+    },
+    select: { id: true },
+  });
+  return { id: created.id, questions: ids.length };
 }
 
 /** Cheap DB-backed throttle: true at most once per `minutes` per key. */

@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { createMock, getExam, isKnownTopic, type MockRequest } from "@tk/db";
+import { createMock, createRetryMock, getExam, isKnownTopic, type DifficultyChoice, type MockRequest } from "@tk/db";
 import { errMsg, json, readBody } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+/** Up to ~45 s is spent generating missing questions when the bank is short, so full mocks reach the official count. */
+export const maxDuration = 60;
+const SYNC_BUDGET_MS = 45_000;
 
 function parseTopics(v: unknown): Array<{ subject: string; topic: string }> {
   const raw = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : [];
@@ -35,11 +37,24 @@ function parseExclude(v: unknown): string[] {
 
 /**
  * POST /api/mock/new — assemble a fresh mock from the bank.
- * JSON: { exam, type: AI_MIX|SECTIONAL|TOPIC, section?, topics?: ["quant:percentage"], count?, exclude?: [questionIds] }
+ * JSON: { exam, type: AI_MIX|SECTIONAL|TOPIC|RETRY, section?, topics?: ["quant:percentage"], count?, difficulty?: EASY|MEDIUM|HARD|MIXED,
+ *        exclude?: [questionIds], attemptId? (RETRY: a mock of the questions that attempt got wrong) }
  * Form posts (no JS) get a 303 redirect to the test page.
  */
 export async function POST(req: Request) {
   const { data, isForm } = await readBody(req);
+  if (String(data.type ?? "").toUpperCase() === "RETRY") {
+    const attemptId = String(data.attemptId ?? "");
+    if (!/^[a-z0-9]{8,40}$/i.test(attemptId)) return json({ error: "bad attemptId" }, 400);
+    try {
+      const r = await createRetryMock(attemptId);
+      if (!r.id) return isForm ? NextResponse.redirect(new URL(`/mock/result/${attemptId}?retry=empty`, req.url), 303) : json({ error: r.error }, 409);
+      return isForm ? NextResponse.redirect(new URL(`/mock/m/${r.id}`, req.url), 303) : json(r);
+    } catch (err) {
+      console.error("[mock/new retry]", errMsg(err));
+      return json({ error: "database unavailable, please retry" }, 503);
+    }
+  }
   const exam = getExam(String(data.exam ?? ""));
   if (!exam) return json({ error: "unknown exam" }, 400);
   const type = String(data.type ?? "AI_MIX").toUpperCase();
@@ -55,7 +70,10 @@ export async function POST(req: Request) {
   } else request = { type: "AI_MIX" };
 
   try {
-    const r = await createMock(exam.slug, request, { exclude: parseExclude(data.exclude) });
+    const d = String(data.difficulty ?? "MIXED").toUpperCase();
+    const difficulty: DifficultyChoice = d === "EASY" || d === "MEDIUM" || d === "HARD" ? d : "MIXED";
+    const r = await createMock(exam.slug, request, { exclude: parseExclude(data.exclude), difficulty, syncBudgetMs: SYNC_BUDGET_MS });
+    if (r.shortfall || r.generated) console.log("[mock/new]", exam.slug, type, JSON.stringify({ q: r.questions, expected: r.expected, shortfall: r.shortfall, generated: r.generated, neurons: r.neurons }));
     if (!r.id) {
       if (isForm) return NextResponse.redirect(new URL(`/mock/${exam.slug}?empty=1`, req.url), 303);
       return json({ error: r.error ?? "could not create mock", empty: true }, 409);

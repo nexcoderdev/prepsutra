@@ -11,7 +11,7 @@ import { prisma } from "../src/client";
 import { DEFAULT_EXCLUSIONS, SETTING_KEYS } from "../src/constants";
 import { defaultSettings } from "../src/settings";
 import { validateRegistry } from "../src/exams";
-import { insertQuestions, syncExams } from "../src/mockbank";
+import { cleanBank, insertQuestions, syncExams } from "../src/mockbank";
 import { ensureDefaultChannels } from "../src/video";
 import { SAMPLE_QUESTIONS } from "./sample-questions";
 
@@ -143,6 +143,13 @@ async function main() {
   console.log(`✓ sample questions: ${ins.inserted} new, ${ins.duplicates} already present (source SAMPLE, never PYQ)`);
   await ensureDefaultChannels();
   console.log("✓ default YouTube channels ensured (create-only)");
+  // Hide questions that need a figure / look cut off / have broken math; repair fixable text. Never fails the deploy.
+  try {
+    const c = await cleanBank({ budgetMs: 90_000 });
+    console.log(`✓ bank clean: scanned ${c.scanned}, hidden ${c.hidden}, repaired ${c.fixed} ${JSON.stringify(c.reasons)}`);
+  } catch (err) {
+    console.warn("! bank clean skipped:", err instanceof Error ? err.message : err);
+  }
 }
 
 main()

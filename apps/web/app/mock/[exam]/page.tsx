@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { EXAMS, categoryLabel, examPapers, getExam, sectionSyllabus, sectionTotals, topicLabel } from "@tk/db";
 import { SITE_NAME, SITE_URL } from "@tk/db/pure";
 import { StartMockButton } from "@/components/mock/StartMockButton";
+import { FullMockStarter } from "@/components/mock/FullMockStarter";
 import { TopicPractice, type TopicOption } from "@/components/mock/TopicPractice";
 import { TrendingList } from "@/components/mock/TrendingList";
 import { QueryNotice } from "@/components/mock/QueryNotice";
@@ -127,7 +128,9 @@ export default function ExamPage({ params }: { params: { exam: string } }) {
           <span className="chip">{e.stageHi}</span>
           {e.patternBasis === "indicative" ? <span className="chip !border-amber-300/40 !text-amber-200">सांकेतिक विभाजन · indicative split</span> : null}
         </div>
-        <h1 className="mt-3 font-display text-2xl font-bold text-white sm:text-4xl">{e.nameHi}</h1>
+        <h1 className="mt-3 font-display text-[26px] font-bold leading-tight text-white sm:text-4xl">
+          <span className="neon-text">{e.nameHi}</span>
+        </h1>
         <p className="text-slate-300">
           {e.name} · {e.body}
         </p>
@@ -144,15 +147,24 @@ export default function ExamPage({ params }: { params: { exam: string } }) {
             </div>
           ))}
         </dl>
-        <div className="mt-6 flex flex-wrap items-start gap-3">
-          <StartMockButton exam={e.slug} label="नया फुल मॉक शुरू करें" sublabel="Start New Mock · fresh every time" />
-          <a href="#pyq" className="btn-ghost">
-            पिछले वर्ष के पेपर · PYQ
-          </a>
-          <a href="#topics" className="btn-ghost">
-            टॉपिक-वार · Topic mocks
-          </a>
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <FullMockStarter exam={e.slug} total={totals.questions} />
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <a href="#pyq" className="btn-ghost">
+              PYQ पेपर
+            </a>
+            <a href="#topics" className="btn-ghost">
+              टॉपिक मॉक
+            </a>
+          </div>
         </div>
+        <ul className="mt-4 flex flex-wrap gap-1.5 text-[11px] text-slate-300" aria-label="What every mock includes">
+          {["पूरे " + totals.questions + " प्रश्न · full count", "हिंदी + English", "गणित सूत्र (KaTeX)", "रफ़ शीट · rough sheet", "हर प्रश्न का हल", "रैंक व percentile"].map((x) => (
+            <li key={x} className="rounded-full border border-neon/20 bg-neon/5 px-2.5 py-1">
+              {x}
+            </li>
+          ))}
+        </ul>
         <Suspense fallback={null}>
           <QueryNotice />
         </Suspense>
