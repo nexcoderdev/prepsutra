@@ -7,13 +7,14 @@ import { prisma } from "./client";
 import { EXAMS, getExam, sectionForTopic, sectionSubjects, sectionTotals, idealSecondsPerQuestion, topicLabel } from "./exams";
 import type { ExamDef } from "./exams/types";
 import { aiConfigured, aiGenerate, EST_NEURONS_PER_CALL, type GenerateResult } from "./ai";
-import { assembleMock, difficultyMixFor, type DifficultyChoice, type PoolQuestion } from "./mock/assemble";
+import { allocate, assembleMock, difficultyMixFor, type DifficultyChoice, type PoolQuestion } from "./mock/assemble";
 import { buildDailySpec, buildMockSpec, istDateKey, type MockRequest, type MockSpec } from "./mock/blueprint";
 import { liveLayout, scoreAttempt, type AnswerInput, type KeyInfo, type MockSectionInfo, type QuestionOutcome } from "./mock/score";
 import { fnv1a64, questionHash, type QuestionInput } from "./mock/validate";
 import { isVisualTopic, normalizeLine, normalizeText, qualityIssue, restoreLineBreaks } from "./mock/quality";
+import { generateQuestions, hasGenerator, generatorKeys, type GenQuestion } from "./gen";
 
-export type QuestionSourceT = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE";
+export type QuestionSourceT = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE" | "GEN";
 
 export interface NewQuestion extends QuestionInput {
   examSlug: string | null;
@@ -25,6 +26,9 @@ export interface NewQuestion extends QuestionInput {
   shift?: string | null;
   sourceRef?: string | null;
   verified?: boolean;
+  /** generated figures (GEN only) */
+  stemSvg?: string | null;
+  optionSvgs?: string[];
 }
 
 // ------------------------------------------------------------------ exams
@@ -56,6 +60,8 @@ export async function insertQuestions(items: NewQuestion[]): Promise<{ inserted:
     questionEn: q.questionEn,
     optionsHi: q.optionsHi,
     optionsEn: q.optionsEn,
+    stemSvg: q.stemSvg ?? null,
+    optionSvgs: q.optionSvgs ?? [],
     answerIndex: q.answerIndex,
     explanationHi: q.explanationHi,
     explanationEn: q.explanationEn,
@@ -79,9 +85,10 @@ export async function insertQuestions(items: NewQuestion[]): Promise<{ inserted:
   return { inserted: created.length, ids: created.map((c) => c.id), duplicates: rows.length - created.length };
 }
 
-/** Bank size per subject:topic (all sources). */
-export async function bankCounts(): Promise<Map<string, number>> {
-  const rows = await prisma.question.groupBy({ by: ["subject", "topic"], where: { hidden: false }, _count: { _all: true } });
+/** Bank size per subject:topic (all sources, or only / all but the given sources). */
+export async function bankCounts(opts: { only?: QuestionSourceT[]; exclude?: QuestionSourceT[] } = {}): Promise<Map<string, number>> {
+  const source = opts.only ? { in: opts.only } : opts.exclude ? { notIn: opts.exclude } : undefined;
+  const rows = await prisma.question.groupBy({ by: ["subject", "topic"], where: { hidden: false, ...(source ? { source } : {}) }, _count: { _all: true } });
   return new Map(rows.map((r) => [`${r.subject}:${r.topic}`, r._count._all]));
 }
 
@@ -108,7 +115,7 @@ async function poolFor(spec: MockSpec): Promise<PoolQuestion[]> {
     where: { subject: { in: subjects }, hidden: false },
     select: { id: true, subject: true, topic: true, examSlug: true, source: true, difficulty: true },
     orderBy: { createdAt: "desc" },
-    take: 6000,
+    take: 20000,
   });
   return rows as PoolQuestion[];
 }
@@ -170,7 +177,7 @@ export interface CreateMockOptions {
   syncBudgetMs?: number;
 }
 
-export async function createMock(examSlug: string, req: MockRequest, opts: CreateMockOptions = {}): Promise<CreateMockResult & { generated?: number; neurons?: number }> {
+export async function createMock(examSlug: string, req: MockRequest, opts: CreateMockOptions = {}): Promise<CreateMockResult & { generated?: number; neurons?: number; procedural?: number }> {
   const exam = getExam(examSlug);
   if (!exam) return { id: null, questions: 0, expected: 0, shortfall: 0, error: "unknown exam" };
   const spec = buildMockSpec(exam, req);
@@ -187,8 +194,18 @@ export async function createMock(examSlug: string, req: MockRequest, opts: Creat
   let shortfall = result.shortfall;
   let generated = 0;
   let neurons = 0;
-  if (shortfall > 0 && (opts.syncBudgetMs ?? 0) > 0 && aiConfigured()) {
-    const fill = await syncFill(exam, spec, result.sections, opts.syncBudgetMs!, opts.difficulty);
+  let procedural = 0;
+  // 1) instant: procedural generators fill whatever the bank could not (no AI, no waiting)
+  if (shortfall > 0) {
+    const fill = await genFill(spec, result.sections);
+    fill.forEach((ids, i) => perSection[i]!.push(...ids));
+    procedural = fill.reduce((n, ids) => n + ids.length, 0);
+    shortfall = Math.max(0, shortfall - procedural);
+  }
+  // 2) live AI only for what is still missing, and never while Workers AI is quota-blocked
+  if (shortfall > 0 && (opts.syncBudgetMs ?? 0) > 0 && aiConfigured() && !(await aiBlockedUntil())) {
+    const rest = result.sections.map((sec, i) => ({ ...sec, shortfall: Math.max(0, spec.sections[i]!.count - perSection[i]!.length) }));
+    const fill = await syncFill(exam, spec, rest, opts.syncBudgetMs!, opts.difficulty);
     fill.ids.forEach((ids, i) => perSection[i]!.push(...ids));
     generated = fill.inserted;
     neurons = fill.neurons;
@@ -196,7 +213,52 @@ export async function createMock(examSlug: string, req: MockRequest, opts: Creat
   }
   const id = await persistMock(spec, perSection);
   if (!id) return { id: null, questions: 0, expected, shortfall: expected, error: "question bank is empty for this exam" };
-  return { id, questions: perSection.reduce((n, x) => n + x.length, 0), expected, shortfall, generated, neurons };
+  return { id, questions: perSection.reduce((n, x) => n + x.length, 0), expected, shortfall, generated, neurons, procedural };
+}
+
+/** GEN rows ready to insert (shared across exams: examSlug null). */
+export function genToNew(list: GenQuestion[]): NewQuestion[] {
+  return list.map(({ meta: _meta, ...q }) => ({ ...q, examSlug: null, source: "GEN" as const, pyqStyle: false, verified: false }));
+}
+
+/**
+ * Fill a mock's shortfall instantly from the procedural generators: first the short topics that have a generator,
+ * then the section's other generator topics by weight. Returns the new ids per section.
+ */
+async function genFill(spec: MockSpec, sections: Array<{ shortfall: number; shortTopics: Record<string, number> }>): Promise<string[][]> {
+  const out = sections.map(() => [] as string[]);
+  const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
+  for (let i = 0; i < sections.length; i++) {
+    let need = sections[i]!.shortfall;
+    if (need <= 0) continue;
+    const plan = new Map<string, number>();
+    for (const [k, n] of Object.entries(sections[i]!.shortTopics)) {
+      const [subject, topic] = k.split(":");
+      if (need > 0 && hasGenerator(subject!, topic!)) {
+        const take = Math.min(n, need);
+        plan.set(k, (plan.get(k) ?? 0) + take);
+        need -= take;
+      }
+    }
+    const genTopics = (spec.blueprint[i]?.topics ?? []).filter((t) => hasGenerator(t.subject, t.topic));
+    if (need > 0 && genTopics.length) {
+      const split = allocate(genTopics.map((t) => t.weight), need);
+      genTopics.forEach((t, x) => {
+        if (split[x]) plan.set(`${t.subject}:${t.topic}`, (plan.get(`${t.subject}:${t.topic}`) ?? 0) + split[x]!);
+      });
+      need = 0;
+    }
+    const rows: NewQuestion[] = [];
+    let n = 0;
+    for (const [k, count] of plan) {
+      const [subject, topic] = k.split(":");
+      rows.push(...genToNew(generateQuestions(subject!, topic!, count + 2, seed + i * 7919 + n++ * 104729)).slice(0, count + 2));
+    }
+    if (!rows.length) continue;
+    const ins = await insertQuestions(rows);
+    out[i] = ins.ids.slice(0, sections[i]!.shortfall);
+  }
+  return out;
 }
 
 /**
@@ -211,6 +273,7 @@ async function syncFill(
   difficulty?: DifficultyChoice,
 ): Promise<{ ids: string[][]; inserted: number; neurons: number }> {
   const out = sections.map(() => [] as string[]);
+  if (await aiBlockedUntil()) return { ids: out, inserted: 0, neurons: 0 };
   const used = await neuronsUsedToday();
   const budget = dailyNeuronBudget();
   const maxCalls = Math.max(0, Math.min(6, Math.floor((budget - used) / EST_NEURONS_PER_CALL)));
@@ -246,7 +309,7 @@ async function syncFill(
   let neurons = 0;
   for (const { t, r } of results) {
     neurons += neuronsOf(r);
-    if (isAiLimitError(r.error)) await markNeuronsExhausted();
+    if (isAiLimitError(r.error)) await blockAi(r.error!);
     if (r.questions.length === 0) continue;
     const sectionId = sectionForTopic(exam, t.subject, t.topic)?.id ?? exam.sections[0]!.id;
     const ins = await insertQuestions(
@@ -299,6 +362,8 @@ export interface PublicQuestion {
   pyqStyle: boolean;
   year: number | null;
   shift: string | null;
+  stemSvg: string | null;
+  optionSvgs: string[];
 }
 
 export const publicQuestionSelect = {
@@ -315,6 +380,8 @@ export const publicQuestionSelect = {
   pyqStyle: true,
   year: true,
   shift: true,
+  stemSvg: true,
+  optionSvgs: true,
 } satisfies Prisma.QuestionSelect;
 
 export const fullQuestionSelect = {
@@ -575,9 +642,112 @@ export async function markNeuronsExhausted(): Promise<void> {
   if (used < budget) await recordNeurons(budget - used);
 }
 
+// ------------------------------------------------------------------ Workers AI quota block (error 4006)
+const AI_BLOCK_KEY = "aiQuotaBlock";
+export interface AiBlock {
+  until: string;
+  reason: string;
+  since: string;
+}
+
+/** Next Workers AI free-allocation reset (00:00 UTC) plus a 10-minute margin. */
+export function nextAiReset(now = new Date()): Date {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 10));
+  return d;
+}
+
+export async function getAiBlock(): Promise<AiBlock | null> {
+  const row = await prisma.setting.findUnique({ where: { key: AI_BLOCK_KEY } });
+  const v = row?.value as unknown as AiBlock | null;
+  return v && typeof v.until === "string" ? v : null;
+}
+
+/** The time AI calls are blocked until, or null when AI may be called now. */
+export async function aiBlockedUntil(): Promise<Date | null> {
+  const b = await getAiBlock();
+  if (!b) return null;
+  const t = new Date(b.until);
+  return t.getTime() > Date.now() ? t : null;
+}
+
+/** Workers AI said 4006 (daily free allocation used up): skip every AI call until the next reset. */
+export async function blockAi(reason: string): Promise<AiBlock> {
+  const prev = await getAiBlock();
+  const v: AiBlock = { until: nextAiReset().toISOString(), reason: reason.slice(0, 240), since: prev && new Date(prev.until).getTime() > Date.now() - 86_400_000 * 2 ? prev.since : new Date().toISOString() };
+  await prisma.setting.upsert({ where: { key: AI_BLOCK_KEY }, create: { key: AI_BLOCK_KEY, value: v as unknown as Prisma.InputJsonValue }, update: { value: v as unknown as Prisma.InputJsonValue } });
+  await markNeuronsExhausted();
+  return v;
+}
+
+export async function clearAiBlock(): Promise<void> {
+  await prisma.setting.deleteMany({ where: { key: AI_BLOCK_KEY } });
+}
+
 export function neuronsOf(r: Pick<GenerateResult, "usage" | "error">): number {
   if (r.usage?.measured) return r.usage.neurons;
   return r.error && /HTTP 4\d\d|not configured|HTTP 5\d\d/.test(r.error) ? 0 : EST_NEURONS_PER_CALL;
+}
+
+// ------------------------------------------------------------------ procedural seeding (GEN)
+/** Generated questions to keep per topic: enough for several fresh full mocks of the exam that needs the topic most. */
+export const GEN_DEFAULTS = { perTopicMin: 40, multiplier: 8, perTopicMax: 160 };
+
+/** Questions one full mock needs from each subject:topic (max over all exams). */
+export function topicMockNeeds(exams: ExamDef[] = EXAMS): Map<string, number> {
+  const need = new Map<string, number>();
+  for (const exam of exams)
+    for (const s of exam.sections) {
+      const total = s.topics.reduce((n, t) => n + t.weight, 0) || 1;
+      for (const t of s.topics) {
+        const k = `${t.subject}:${t.topic}`;
+        need.set(k, Math.max(need.get(k) ?? 0, Math.ceil((t.weight / total) * s.questions)));
+      }
+    }
+  return need;
+}
+
+export interface GenSeedStats {
+  inserted: number;
+  duplicates: number;
+  topics: Array<{ key: string; have: number; target: number; added: number }>;
+  ms: number;
+}
+
+/** Grow the GEN bank: every generator topic used by an exam gets up to its target, within `maxTotal` new rows. */
+export async function seedGeneratedBank(opts: { maxTotal?: number; slugs?: string[]; budgetMs?: number } = {}): Promise<GenSeedStats> {
+  const t0 = Date.now();
+  const exams = opts.slugs?.length ? opts.slugs.map((x) => getExam(x)).filter((e): e is ExamDef => Boolean(e)) : EXAMS;
+  const needs = topicMockNeeds(exams);
+  const have = await bankCounts({ only: ["GEN"] });
+  const stats: GenSeedStats = { inserted: 0, duplicates: 0, topics: [], ms: 0 };
+  let left = opts.maxTotal ?? 3000;
+  const plan = generatorKeys()
+    .filter((k) => needs.has(k))
+    .map((k) => {
+      const target = Math.min(GEN_DEFAULTS.perTopicMax, Math.max(GEN_DEFAULTS.perTopicMin, needs.get(k)! * GEN_DEFAULTS.multiplier));
+      return { key: k, have: have.get(k) ?? 0, target };
+    })
+    .filter((p) => p.have < p.target)
+    .sort((a, b) => a.have / a.target - b.have / b.target);
+  const deadline = Date.now() + (opts.budgetMs ?? 120_000);
+  for (const p of plan) {
+    if (left <= 0 || Date.now() > deadline) break;
+    const want = Math.min(left, p.target - p.have);
+    const [subject, topic] = p.key.split(":");
+    const seed = (Date.now() ^ Math.floor(Math.random() * 2 ** 31)) >>> 0;
+    const rows = genToNew(generateQuestions(subject!, topic!, want, seed));
+    let added = 0;
+    for (let i = 0; i < rows.length; i += 400) {
+      const r = await insertQuestions(rows.slice(i, i + 400));
+      added += r.inserted;
+      stats.duplicates += r.duplicates;
+    }
+    stats.inserted += added;
+    left -= added;
+    stats.topics.push({ key: p.key, have: p.have, target: p.target, added });
+  }
+  stats.ms = Date.now() - t0;
+  return stats;
 }
 
 // ------------------------------------------------------------------ AI top-up
@@ -597,6 +767,11 @@ export interface TopUpStats {
   dropReasons?: Record<string, number>;
   skipped?: string;
   stoppedBy?: string;
+  /** procedural seeding run before the AI calls */
+  gen?: GenSeedStats | null;
+  /** questions generated procedurally because an AI call failed */
+  genFallback?: number;
+  aiBlockedUntil?: string | null;
 }
 
 /** Deficits for one exam: how many more questions each topic needs to reach its target. Picture-only topics are skipped. */
@@ -669,24 +844,44 @@ export interface TopUpOptions {
   slugs?: string[];
   /** neurons this run may spend (spreads the daily budget over the day's runs) */
   runNeurons?: number;
+  /** seed the GEN bank first (default true); max new generated rows this run */
+  gen?: boolean;
+  genMax?: number;
 }
 
-/** Grow the bank where it is shortest, within time, call and daily neuron budgets. */
+/**
+ * Grow the bank: first the procedural generators (instant, no AI), then Workers AI where it is shortest, within time,
+ * call and daily neuron budgets. A 4006 (daily allocation used up) blocks AI until the next reset — no retries.
+ * When an AI call fails for any reason, that topic falls back to its generator (when one exists).
+ */
 export async function topUpBank(opts: TopUpOptions): Promise<TopUpStats> {
-  const stats: TopUpStats = { exams: [], calls: 0, generated: 0, inserted: 0, dropped: 0, errors: [], neurons: 0, topics: [], dropReasons: {} };
+  const stats: TopUpStats = { exams: [], calls: 0, generated: 0, inserted: 0, dropped: 0, errors: [], neurons: 0, topics: [], dropReasons: {}, genFallback: 0 };
+  const exams = opts.slugs?.length ? opts.slugs.map((x) => getExam(x)).filter((e): e is ExamDef => Boolean(e)) : EXAMS;
+  stats.exams = exams.map((e) => e.slug);
+  stats.gen = opts.gen === false ? null : await seedGeneratedBank({ maxTotal: opts.genMax ?? 1500, slugs: opts.slugs, budgetMs: Math.min(90_000, opts.budgetMs * 0.4) });
   if (!aiConfigured()) return { ...stats, skipped: "AI worker not configured (AI_WORKER_URL / AI_WORKER_KEY)" };
+  const blocked = await aiBlockedUntil();
+  if (blocked) return { ...stats, aiBlockedUntil: blocked.toISOString(), stoppedBy: `Workers AI quota blocked until ${blocked.toISOString()}` };
   const deadline = Date.now() + opts.budgetMs;
   const budget = dailyNeuronBudget();
   const cap = budget * (opts.neuronShare ?? 0.8);
   let used = await neuronsUsedToday();
   stats.neuronBudget = budget;
-  const counts = await bankCounts();
-  const exams = opts.slugs?.length ? opts.slugs.map((x) => getExam(x)).filter((e): e is ExamDef => Boolean(e)) : EXAMS;
-  stats.exams = exams.map((e) => e.slug);
-  const queue = bankPriorities(counts, exams);
+  // AI priorities ignore generated questions (the AI adds variety), and topics without a generator go first.
+  const counts = await bankCounts({ exclude: ["GEN"] });
+  const all = bankPriorities(counts, exams).filter((p) => !isVisualTopic(p.subject, p.topic));
+  const queue = [...all.filter((p) => !hasGenerator(p.subject, p.topic)), ...all.filter((p) => hasGenerator(p.subject, p.topic))];
   let next = 0;
-  const worker = async () => {
+  let quotaHit = false;
+  let anyOk = false;
+  const fallback = async (d: BankPriority, n: number) => {
+    if (!hasGenerator(d.subject, d.topic)) return;
+    const ins = await insertQuestions(genToNew(generateQuestions(d.subject, d.topic, n, (Date.now() ^ (next * 7919)) >>> 0)));
+    stats.genFallback! += ins.inserted;
+  };
+  const worker = async (once = false) => {
     for (;;) {
+      if (quotaHit) return;
       if (stats.calls >= opts.maxCalls) return void (stats.stoppedBy ??= "maxCalls");
       if (Date.now() > deadline - Math.min(40_000, opts.budgetMs * 0.5)) return void (stats.stoppedBy ??= "time");
       if (used + EST_NEURONS_PER_CALL > cap) return void (stats.stoppedBy ??= "daily neuron budget");
@@ -706,12 +901,17 @@ export async function topUpBank(opts: TopUpOptions): Promise<TopUpStats> {
       }
       if (r.error) {
         stats.errors.push(`${d.key}: ${r.error}`.slice(0, 200));
+        await fallback(d, want);
         if (isAiLimitError(r.error)) {
-          await markNeuronsExhausted();
-          return void (stats.stoppedBy = "Workers AI daily limit");
+          quotaHit = true;
+          const b = await blockAi(r.error);
+          stats.aiBlockedUntil = b.until;
+          return void (stats.stoppedBy = "Workers AI daily limit (4006) — blocked until next reset");
         }
+        if (once) return;
         continue;
       }
+      anyOk = true;
       stats.generated += r.questions.length;
       stats.dropped += r.dropped;
       const ideal = idealSecondsPerQuestion(d.exam, d.sectionId);
@@ -721,9 +921,13 @@ export async function topUpBank(opts: TopUpOptions): Promise<TopUpStats> {
       stats.inserted += ins.inserted;
       stats.topics.push(`${d.exam.slug}/${d.key}+${ins.inserted}`);
       counts.set(d.key, d.have + ins.inserted);
+      if (once) return;
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 3) }, worker));
+  // The first call runs alone: when the quota is still gone it is the only call made.
+  await worker(true);
+  if (!quotaHit) await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 3) }, () => worker()));
+  if (!quotaHit && anyOk && (await getAiBlock())) await clearAiBlock();
   stats.neuronsToday = stats.neurons ? await recordNeurons(stats.neurons) : used;
   return stats;
 }

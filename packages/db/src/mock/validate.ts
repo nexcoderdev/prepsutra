@@ -188,8 +188,12 @@ export function fnv1a64(input: string): string {
   return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
 }
 
-/** Dedupe hash: same English question + same option set (order-insensitive) = same question. */
-export function questionHash(q: Pick<QuestionInput, "questionEn" | "optionsEn">): string {
+/**
+ * Dedupe hash: same English question + same option set (order-insensitive) = same question.
+ * Figure questions share their wording, so their SVGs (stem + options, order-insensitive) are part of the hash.
+ */
+export function questionHash(q: Pick<QuestionInput, "questionEn" | "optionsEn"> & { stemSvg?: string | null; optionSvgs?: string[] | null }): string {
   const opts = [...q.optionsEn].map(normalizeForHash).sort().join("|");
-  return fnv1a64(`${normalizeForHash(q.questionEn)}#${opts}`);
+  const figs = q.stemSvg || q.optionSvgs?.some(Boolean) ? `#${fnv1a64(q.stemSvg ?? "")}#${[...(q.optionSvgs ?? [])].map((x) => fnv1a64(x)).sort().join("|")}` : "";
+  return fnv1a64(`${normalizeForHash(q.questionEn)}#${opts}${figs}`);
 }

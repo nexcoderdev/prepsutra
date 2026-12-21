@@ -39,8 +39,8 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 // ---------------------------------------------------------------- topic profiles
 const SSC_QUANT = w("quant", "number-system:2 simplification:1 percentage:2 profit-loss:2 si-ci:1 ratio-proportion:2 average:1 time-work:1 speed-distance:1 algebra:3 geometry:3 mensuration:2 trigonometry:3 data-interpretation:2");
 const BASIC_QUANT = w("quant", "number-system:2 simplification:3 hcf-lcm:1 percentage:2 profit-loss:2 si-ci:1 ratio-proportion:2 average:2 time-work:2 speed-distance:2 ages:1 mensuration:2 algebra:1 geometry:1");
-const SSC_REASONING = w("reasoning", "analogy:3 classification:3 number-series:2 letter-series:1 coding-decoding:3 blood-relation:1 direction:1 order-ranking:1 syllogism:2 venn-diagram:1 mirror-water:1 paper-folding:1 embedded-figure:1 counting-figures:1 missing-number:2 dictionary-order:1");
-const BASIC_REASONING = w("reasoning", "analogy:3 classification:3 number-series:3 letter-series:2 coding-decoding:3 blood-relation:2 direction:2 order-ranking:1 venn-diagram:1 mirror-water:1 missing-number:2 calendar-clock:1 dictionary-order:1");
+const SSC_REASONING = w("reasoning", "analogy:3 classification:3 number-series:2 letter-series:1 coding-decoding:3 blood-relation:1 direction:1 order-ranking:1 syllogism:2 venn-diagram:1 mirror-water:1 paper-folding:1 embedded-figure:1 counting-figures:1 figure-series:1 figure-classification:1 missing-number:2 dictionary-order:1");
+const BASIC_REASONING = w("reasoning", "analogy:3 classification:3 number-series:3 letter-series:2 coding-decoding:3 blood-relation:2 direction:2 order-ranking:1 venn-diagram:1 mirror-water:1 counting-figures:1 figure-series:1 figure-classification:1 paper-folding:1 embedded-figure:1 missing-number:2 calendar-clock:1 dictionary-order:1");
 const SSC_ENGLISH = w("english", "error-spotting:3 fill-blanks:3 synonyms:2 antonyms:2 idioms:2 one-word:2 spelling:2 cloze-test:5 sentence-improvement:2 voice:1 narration:1");
 const BANK_ENGLISH = w("english", "reading-comprehension:8 cloze-test:5 error-spotting:5 fill-blanks:5 para-jumbles:4 sentence-improvement:2 synonyms:1");
 const BANK_QUANT = w("quant", "simplification:5 approximation:2 number-series:5 data-interpretation:10 quadratic:5 percentage:1 profit-loss:1 si-ci:1 ratio-proportion:1 average:1 time-work:1 speed-distance:1 ages:1 mixture-alligation:1 partnership:1 probability:1");
@@ -91,7 +91,7 @@ const ENGLISH_TEACHING = [...w("english", "reading-comprehension:8 grammar:4 syn
 const MATHS_TEACHING = [...w("quant", "number-system:4 simplification:2 hcf-lcm:2 percentage:2 ratio-proportion:2 average:1 geometry:3 mensuration:3 data-interpretation:1 time-work:1 profit-loss:1"), ...w("maths", "maths-pedagogy:8")];
 const EVS_TEACHING = [...w("evs", "family:5 food-water:6 plants-animals:6"), ...w("geography", "environment:3"), ...w("evs", "evs-pedagogy:10")];
 const MATHS_SCIENCE_TEACHING = [...w("quant", "number-system:4 algebra:4 geometry:4 mensuration:3 data-interpretation:2 percentage:2 ratio-proportion:2"), ...w("maths", "maths-pedagogy:9"), ...w("science", "physics:6 chemistry:5 biology:6 science-pedagogy:9")];
-const AFCAT_REASONING = w("reasoning", "analogy:3 classification:3 number-series:2 coding-decoding:2 military-aptitude:6 embedded-figure:2 mirror-water:2 paper-folding:2 counting-figures:2 data-sufficiency:1");
+const AFCAT_REASONING = w("reasoning", "analogy:3 classification:3 number-series:2 coding-decoding:2 military-aptitude:6 embedded-figure:2 mirror-water:2 paper-folding:2 counting-figures:2 figure-series:2 figure-classification:1 data-sufficiency:1");
 const NDA_MATHS = w("maths", "algebra:4 matrices:2 trigonometry:3 coordinate-geometry:3 calculus:5 vectors:2 statistics-probability:3");
 
 // ---------------------------------------------------------------- strategy templates (bilingual)

@@ -1,18 +1,25 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { aiConfigured, cleanBank, logAudit, runVideoTopics, topUpExams } from "@tk/db";
+import { cleanBank, logAudit, runVideoTopics, seedGeneratedBank, topUpExams } from "@tk/db";
 import { getAdminSession } from "@/lib/auth";
 import { revalidateWeb } from "@/lib/revalidate";
 
 export async function runTopUp(fd: FormData) {
   const s = await getAdminSession();
   if (!s) redirect("/login");
-  if (!aiConfigured()) redirect("/bank?msg=" + encodeURIComponent("AI_WORKER_URL / AI_WORKER_KEY are not set on the admin project."));
   const exam = String(fd.get("exam") ?? "");
   const stats = await topUpExams([exam], { budgetMs: 100_000, maxCalls: 6, perCall: 5 });
   await logAudit("MOCK_TOPUP_MANUAL", "Question", { exam, inserted: stats.inserted, by: s.user.email });
-  redirect("/bank?msg=" + encodeURIComponent(`${exam}: ${stats.calls} AI calls, ${stats.inserted} new questions, ${stats.dropped} dropped, ${stats.neurons} neurons${stats.stoppedBy ? ` (stopped: ${stats.stoppedBy})` : ""}${stats.errors.length ? `, errors: ${stats.errors.slice(0, 2).join(" | ")}` : ""}`));
+  redirect("/bank?msg=" + encodeURIComponent(`${exam}: +${stats.gen?.inserted ?? 0} generated, +${stats.genFallback ?? 0} generator fallback, ${stats.calls} AI calls, ${stats.inserted} new questions, ${stats.dropped} dropped, ${stats.neurons} neurons${stats.stoppedBy ? ` (stopped: ${stats.stoppedBy})` : ""}${stats.errors.length ? `, errors: ${stats.errors.slice(0, 2).join(" | ")}` : ""}`));
+}
+
+export async function runGenSeed() {
+  const s = await getAdminSession();
+  if (!s) redirect("/login");
+  const g = await seedGeneratedBank({ maxTotal: 4000, budgetMs: 100_000 });
+  await logAudit("GEN_SEED_MANUAL", "Question", { inserted: g.inserted, topics: g.topics.length, by: s.user.email });
+  redirect("/bank?msg=" + encodeURIComponent(`Generated: +${g.inserted} questions across ${g.topics.length} topics in ${g.ms} ms`));
 }
 
 export async function runVideos() {

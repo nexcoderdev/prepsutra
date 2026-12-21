@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { EXAMS, Prisma, prisma, topicLabel } from "@tk/db";
+import { sanitizeSvg } from "@tk/db/figure";
 import { deleteQuestions, updateAnswer, verifyQuestions } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const SOURCES = ["", "AI", "VIDEO_TOPIC", "PYQ", "SAMPLE"] as const;
+const SOURCES = ["", "AI", "VIDEO_TOPIC", "PYQ", "SAMPLE", "GEN"] as const;
 const PAGE = 50;
 
 export default async function QuestionsPage({
@@ -15,7 +16,7 @@ export default async function QuestionsPage({
   const source = SOURCES.includes((searchParams.source ?? "") as (typeof SOURCES)[number]) ? searchParams.source ?? "" : "";
   const page = Math.max(1, Number(searchParams.page) || 1);
   const where: Prisma.QuestionWhereInput = {
-    ...(source ? { source: source as "AI" | "VIDEO_TOPIC" | "PYQ" | "SAMPLE" } : {}),
+    ...(source ? { source: source as "AI" | "VIDEO_TOPIC" | "PYQ" | "SAMPLE" | "GEN" } : {}),
     ...(searchParams.verified === "yes" ? { verified: true } : searchParams.verified === "no" ? { verified: false } : {}),
     ...(searchParams.exam ? { examSlug: searchParams.exam } : {}),
     ...(searchParams.subject ? { subject: searchParams.subject } : {}),
@@ -127,10 +128,11 @@ export default async function QuestionsPage({
               </div>
               <p className="mt-2 font-medium text-gray-900">{q.questionEn}</p>
               <p className="text-gray-700">{q.questionHi}</p>
+              {q.stemSvg ? <div className="mt-2 max-w-xs text-gray-900 [&_svg]:h-auto [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: sanitizeSvg(q.stemSvg) }} /> : null}
               <ol className="mt-2 grid gap-1 sm:grid-cols-2">
                 {q.optionsEn.map((o, i) => (
                   <li key={i} className={`rounded px-2 py-1 ${i === q.answerIndex ? "bg-emerald-50 font-semibold text-emerald-900" : "bg-gray-50"}`}>
-                    {"ABCD"[i]}. {o} <span className="text-gray-500">/ {q.optionsHi[i]}</span>
+                    {"ABCD"[i]}. {q.optionSvgs?.[i] ? <span className="inline-block w-20 align-middle text-gray-900 [&_svg]:h-auto [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: sanitizeSvg(q.optionSvgs[i]) }} /> : null} {o} <span className="text-gray-500">/ {q.optionsHi[i]}</span>
                   </li>
                 ))}
               </ol>

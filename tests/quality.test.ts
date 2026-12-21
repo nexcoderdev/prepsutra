@@ -163,17 +163,33 @@ describe("full-count assembly", () => {
     expect(r.questionIds).toHaveLength(spec.sections.reduce((n, s) => n + s.count, 0));
     expect(new Set(r.questionIds).size).toBe(r.questionIds.length);
   });
-  it("never allocates picture-only topics", () => {
+  it("allocates figure topics again (filled by generated GEN questions) and uses GEN only as the final fill", () => {
     const exam = getExam("ssc-cgl")!;
     const spec = buildMockSpec(exam, { type: "AI_MIX" });
     const pool: PoolQuestion[] = [];
     let id = 0;
     for (const s of exam.sections)
-      for (const t of s.topics) for (let i = 0; i < 30; i++) pool.push({ id: `q${id++}`, subject: t.subject, topic: t.topic, examSlug: "ssc-cgl", source: "AI", difficulty: "MEDIUM" });
+      for (const t of s.topics) {
+        // figure topics only exist as GEN; text topics have AI and GEN
+        if (!isVisualTopic(t.subject, t.topic)) for (let i = 0; i < 30; i++) pool.push({ id: `a${id++}`, subject: t.subject, topic: t.topic, examSlug: "ssc-cgl", source: "AI", difficulty: "MEDIUM" });
+        for (let i = 0; i < 30; i++) pool.push({ id: `g${id++}`, subject: t.subject, topic: t.topic, examSlug: null, source: "GEN", difficulty: "MEDIUM" });
+      }
     const r = assembleMock(spec.blueprint, pool, { examSlug: "ssc-cgl", seed: 3 });
     const byId = new Map(pool.map((q) => [q.id, q]));
-    expect(r.questionIds.some((x) => isVisualTopic(byId.get(x)!.subject, byId.get(x)!.topic))).toBe(false);
+    const picked = r.questionIds.map((x) => byId.get(x)!);
     expect(r.shortfall).toBe(0);
+    expect(picked.some((q) => isVisualTopic(q.subject, q.topic))).toBe(true);
+    // every GEN pick is a figure topic: text topics had unseen AI questions, so GEN was never needed there
+    expect(picked.filter((q) => q.source === "GEN").every((q) => isVisualTopic(q.subject, q.topic))).toBe(true);
+  });
+  it("prefers unseen generated questions over already-seen AI ones", () => {
+    const exam = getExam("ssc-cgl")!;
+    const spec = buildMockSpec(exam, { type: "TOPIC", topics: [{ subject: "quant", topic: "percentage" }], count: 10 });
+    const pool: PoolQuestion[] = [];
+    for (let i = 0; i < 10; i++) pool.push({ id: `seen${i}`, subject: "quant", topic: "percentage", examSlug: "ssc-cgl", source: "AI", difficulty: "MEDIUM" });
+    for (let i = 0; i < 10; i++) pool.push({ id: `gen${i}`, subject: "quant", topic: "percentage", examSlug: null, source: "GEN", difficulty: "MEDIUM" });
+    const r = assembleMock(spec.blueprint, pool, { examSlug: "ssc-cgl", seed: 5, exclude: pool.filter((q) => q.id.startsWith("seen")).map((q) => q.id) });
+    expect(r.questionIds.every((x) => x.startsWith("gen"))).toBe(true);
   });
   it("liveLayout drops hidden questions and recounts sections", () => {
     const sections = [

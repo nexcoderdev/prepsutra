@@ -11,7 +11,7 @@ import { prisma } from "../src/client";
 import { DEFAULT_EXCLUSIONS, SETTING_KEYS } from "../src/constants";
 import { defaultSettings } from "../src/settings";
 import { validateRegistry } from "../src/exams";
-import { cleanBank, insertQuestions, syncExams } from "../src/mockbank";
+import { cleanBank, insertQuestions, seedGeneratedBank, syncExams } from "../src/mockbank";
 import { ensureDefaultChannels } from "../src/video";
 import { SAMPLE_QUESTIONS } from "./sample-questions";
 
@@ -149,6 +149,16 @@ async function main() {
     console.log(`✓ bank clean: scanned ${c.scanned}, hidden ${c.hidden}, repaired ${c.fixed} ${JSON.stringify(c.reasons)}`);
   } catch (err) {
     console.warn("! bank clean skipped:", err instanceof Error ? err.message : err);
+  }
+  // Procedural (non-AI) questions with computed answers + generated figures: tops every generator topic up to its
+  // target so full mocks fill without Workers AI. Idempotent (content hash), bounded, never fails the deploy.
+  if (process.env.SKIP_GEN_SEED !== "1") {
+    try {
+      const g = await seedGeneratedBank({ maxTotal: Number(process.env.GEN_SEED_MAX) || 6000, budgetMs: 150_000 });
+      console.log(`✓ generated questions: +${g.inserted} in ${g.ms} ms across ${g.topics.length} topics (source GEN)`);
+    } catch (err) {
+      console.warn("! generated seed skipped:", err instanceof Error ? err.message : err);
+    }
   }
 }
 

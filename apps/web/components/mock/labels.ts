@@ -1,11 +1,11 @@
 /** Shared, dependency-free UI helpers (safe for client components). */
 
-export type SourceT = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE";
+export type SourceT = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE" | "GEN";
 
 export function sourceBadge(q: { source: SourceT | string; pyqStyle?: boolean; year?: number | null; shift?: string | null }): {
   text: string;
   textHi: string;
-  tone: "pyq" | "ai" | "video" | "sample";
+  tone: "pyq" | "ai" | "video" | "sample" | "gen";
 } {
   switch (q.source) {
     case "PYQ":
@@ -14,12 +14,15 @@ export function sourceBadge(q: { source: SourceT | string; pyqStyle?: boolean; y
       return { text: "AI · Trending topic", textHi: "AI · ट्रेंडिंग टॉपिक", tone: "video" };
     case "SAMPLE":
       return { text: "Sample", textHi: "नमूना प्रश्न", tone: "sample" };
+    case "GEN":
+      return { text: "Practice · generated", textHi: "अभ्यास · जनरेटेड", tone: "gen" };
     default:
       return q.pyqStyle ? { text: "AI · PYQ pattern", textHi: "AI · PYQ पैटर्न", tone: "ai" } : { text: "AI", textHi: "AI", tone: "ai" };
   }
 }
 
-export const TONE_CLASS: Record<"pyq" | "ai" | "video" | "sample", string> = {
+export const TONE_CLASS: Record<"pyq" | "ai" | "video" | "sample" | "gen", string> = {
+  gen: "bg-violet-400/15 text-violet-300 ring-1 ring-violet-400/30",
   pyq: "bg-emerald-400/15 text-emerald-300 ring-1 ring-emerald-400/30",
   ai: "bg-sky-400/15 text-sky-300 ring-1 ring-sky-400/30",
   video: "bg-fuchsia-400/15 text-fuchsia-300 ring-1 ring-fuchsia-400/30",

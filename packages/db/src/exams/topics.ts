@@ -76,6 +76,8 @@ export const TOPICS: Record<SubjectKey, Record<string, TopicInfo>> = {
     "paper-folding": { en: "Paper Folding & Cutting", hi: "कागज़ मोड़ना व काटना" },
     "embedded-figure": { en: "Embedded / Completion of Figures", hi: "निहित आकृति" },
     "counting-figures": { en: "Counting of Figures", hi: "आकृतियों की गिनती" },
+    "figure-series": { en: "Figure Series / Pattern Completion", hi: "आकृति श्रृंखला / पैटर्न पूर्ति" },
+    "figure-classification": { en: "Non-verbal Odd One Out", hi: "आकृति वर्गीकरण (विषम आकृति)" },
     "missing-number": { en: "Missing Number", hi: "लुप्त संख्या" },
     "statement-conclusion": { en: "Statement & Conclusion / Assumption", hi: "कथन व निष्कर्ष" },
     "calendar-clock": { en: "Calendar & Clock", hi: "कैलेंडर व घड़ी" },

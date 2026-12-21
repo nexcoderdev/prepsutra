@@ -108,6 +108,10 @@ export default function MockHome({ searchParams }: { searchParams: { daily?: str
           <li>
             <b className="text-fuchsia-300">Trending</b> — नए एग्ज़ाम-प्रेप वीडियो के टॉपिक पर AI प्रश्न। <b className="text-amber-200">Sample</b> — शुरुआती हाथ से लिखे प्रश्न।
           </li>
+          <li>
+            <b className="text-violet-300">Practice · generated</b> — प्रोग्राम से बने अभ्यास प्रश्न (आकृति वाले रीज़निंग प्रश्न व अंकगणित); उत्तर गणना से निकलता है, AI से नहीं। Program-generated practice
+            with computed answers and real figures — never labelled PYQ.
+          </li>
         </ul>
       </section>
     </div>

@@ -41,6 +41,8 @@ export function ResultView({ data }: { data: ResultData }) {
       questionHi: q.questionHi,
       optionsEn: q.optionsEn,
       optionsHi: q.optionsHi,
+      stemSvg: q.stemSvg,
+      optionSvgs: q.optionSvgs,
       answerIndex: q.answerIndex,
       choice: o?.choice ?? null,
       status: o?.status ?? "skipped",

@@ -73,8 +73,25 @@ both Vercel projects.
 Quality rules (worker + `packages/db/src/mock/quality.ts`): no question may need a figure, image, diagram, chart, table
 image or mirror/water image; truncated stems (ending in `,` / `says` / a bare `Conclusions:`; unbalanced quotes,
 brackets or `$`) are dropped; line breaks are kept (syllogisms, data rows, series); maths is LaTeX in `$…$` rendered
-with KaTeX. Picture-only topics (figure counting, mirror images, paper folding, embedded figures) are skipped by
-mocks and top-ups. Students can report a question; 2 reports hide it (admin → Reports).
+with KaTeX. Picture-only topics (figure counting, mirror/water images, paper folding, embedded figures, figure series, figure
+odd-one-out) are NEVER written by the AI. Students can report a question; 2 reports hide it (admin → Reports).
+
+### Generated questions (source `GEN`, label “Practice · generated”)
+
+`packages/db/src/gen` holds procedural generators whose answers are computed by code and unit-tested by an
+independent method (`tests/generators.test.ts`): figure topics with real SVG figures (`Question.stemSvg`,
+`Question.optionSvgs`, sanitised again on render, drawn in `currentColor` for dark/light/print) and common text topics
+(number/letter series, BODMAS, percentage, profit-loss, SI/CI, ratio, average, time-work, speed, HCF/LCM, ages,
+mixture, partnership, mensuration, quadratic, DI tables, coding-decoding, direction, ranking, analogy, missing number,
+classification, calendar/clock, inequality, dictionary order).
+
+- The admin build's seed tops every generator topic up to its target (`seedGeneratedBank`; `SKIP_GEN_SEED=1` to skip).
+- Every top-up (cron / admin “Top up now” / web background) seeds GEN first, then calls Workers AI; a failed AI call
+  falls back to the topic's generator.
+- Mock assembly prefers unseen PYQ/AI/sample questions; GEN is the final fill before live AI, so full mocks always
+  reach their count instantly.
+- Workers AI error 4006 (daily free allocation used up) sets `Setting aiQuotaBlock` = next 00:00 UTC + 10 min: AI is
+  skipped until then (shown on admin → Mock bank); the next top-up probes with a single call first.
 
 ## 3. GitHub Actions
 

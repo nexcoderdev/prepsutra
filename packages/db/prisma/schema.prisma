@@ -98,6 +98,8 @@ enum QuestionSource {
   AI
   VIDEO_TOPIC
   SAMPLE
+  /// GEN = made by a procedural generator (packages/db/src/gen): answer computed by code, labelled "Practice · generated"
+  GEN
 }
 
 enum Difficulty {
@@ -140,6 +142,10 @@ model Question {
   questionEn      String
   optionsHi       String[]
   optionsEn       String[]
+  /// Generated figure (sanitised SVG) shown under the question — non-verbal reasoning / DI tables. Only generators write it.
+  stemSvg         String?
+  /// One SVG per option when the options are figures (empty when options are text).
+  optionSvgs      String[]       @default([])
   answerIndex     Int
   explanationHi   String         @default("")
   explanationEn   String         @default("")

@@ -1,6 +1,6 @@
 /**
  * Hand-written starter questions (source SAMPLE, verified) so every mock type works on the very first deploy.
- * These are standard textbook facts/problems written for PrepSutra — they are NOT previous-year questions
+ * These are standard textbook facts/problems written for Tayyarix — they are NOT previous-year questions
  * and are never labelled as PYQ. The AI top-up cron grows the bank from here.
  */
 import type { NewQuestion } from "../src/mockbank";
@@ -691,7 +691,7 @@ export const SAMPLE_QUESTIONS: NewQuestion[] = Q.map((raw, i) => {
   idealTimeSec: q.sec ?? null,
   source: "SAMPLE",
   pyqStyle: false,
-  sourceRef: "PrepSutra starter set (hand-written sample, not a PYQ)",
+  sourceRef: "Tayyarix starter set (hand-written sample, not a PYQ)",
   verified: true,
 };
 });

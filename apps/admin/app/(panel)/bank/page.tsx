@@ -1,12 +1,14 @@
-import { EXAMS, aiConfigured, bankCounts, bankStats, dailyNeuronBudget, examDeficits, neuronsUsedToday, prisma } from "@tk/db";
-import { runClean, runTopUp, runVideos } from "./actions";
+import { EXAMS, aiConfigured, bankCounts, bankStats, dailyNeuronBudget, examDeficits, getAiBlock, neuronsUsedToday, prisma } from "@tk/db";
+import { runClean, runGenSeed, runTopUp, runVideos } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export default async function BankPage({ searchParams }: { searchParams: { msg?: string } }) {
-  const [stats, counts, neurons, hidden] = await Promise.all([bankStats(), bankCounts(), neuronsUsedToday(), prisma.question.count({ where: { hidden: true } })]);
+  const [stats, counts, neurons, hidden, block] = await Promise.all([bankStats(), bankCounts(), neuronsUsedToday(), prisma.question.count({ where: { hidden: true } }), getAiBlock()]);
   const ai = aiConfigured();
+  const blockedNow = block && new Date(block.until).getTime() > Date.now();
+  const ist = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) + " IST";
   return (
     <div className="space-y-6">
       <div>
@@ -23,11 +25,29 @@ export default async function BankPage({ searchParams }: { searchParams: { msg?:
         <p className="mt-1 text-sm text-gray-600">
           Workers AI today (UTC): <b>{neurons.toLocaleString("en-IN")}</b> / {dailyNeuronBudget().toLocaleString("en-IN")} neurons · {hidden} questions hidden (cleaner + reports)
         </p>
+        {block ? (
+          <p className={`mt-1 rounded-lg px-3 py-2 text-sm ${blockedNow ? "bg-amber-50 text-amber-800" : "bg-gray-50 text-gray-600"}`}>
+            {blockedNow ? (
+              <>
+                <b>AI quota blocked until {ist(block.until)}</b> — Workers AI answered 4006 (daily free allocation used up) since {ist(block.since)}. AI calls are skipped until then; mocks fill instantly from the generated (GEN) bank.
+              </>
+            ) : (
+              <>Last AI quota block ended {ist(block.until)} — the next top-up probes Workers AI with one call first.</>
+            )}
+            <span className="block text-xs opacity-75">{block.reason}</span>
+          </p>
+        ) : null}
+        <p className="mt-1 text-sm text-gray-600">
+          Generated (GEN) questions: <b>{(stats.bySource.GEN ?? 0).toLocaleString("en-IN")}</b> — computed answers, real SVG figures for non-verbal reasoning; labelled “Practice · generated”, never PYQ/AI.
+        </p>
       </div>
       {searchParams.msg ? <p className="rounded-lg bg-gray-100 px-3 py-2 text-sm">{searchParams.msg}</p> : null}
       <div className="flex flex-wrap gap-2">
         <form action={runVideos}>
           <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Run video-topics now (2 topics)</button>
+        </form>
+        <form action={runGenSeed}>
+          <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Seed generated questions now</button>
         </form>
         <form action={runClean}>
           <button className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-gray-50">Clean bank now</button>
@@ -60,7 +80,7 @@ export default async function BankPage({ searchParams }: { searchParams: { msg?:
                     {d.length ? (
                       <form action={runTopUp}>
                         <input type="hidden" name="exam" value={e.slug} />
-                        <button className="rounded border border-gray-300 px-2 py-1 text-xs hover:bg-gray-50" disabled={!ai}>
+                        <button className="rounded border border-gray-300 px-2 py-1 text-xs hover:bg-gray-50">
                           Top up now
                         </button>
                       </form>

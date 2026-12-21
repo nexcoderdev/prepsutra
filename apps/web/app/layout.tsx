@@ -62,7 +62,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </nav>
             <div className="space-y-2 text-xs">
               <p>
-                AI से बने प्रश्न “AI · PYQ pattern” लेबल के साथ दिखते हैं; असली PYQ केवल वर्ष व स्रोत के साथ। पैटर्न व सिलेबस आधिकारिक अधिसूचना से
+                AI से बने प्रश्न “AI · PYQ pattern” और प्रोग्राम से बने “Practice · generated” लेबल के साथ दिखते हैं; असली PYQ केवल वर्ष व स्रोत के साथ। पैटर्न व सिलेबस आधिकारिक अधिसूचना से
                 सत्यापित करें।
               </p>
               <p>Website directory: we only keep links and short descriptions — content belongs to the respective sites.</p>

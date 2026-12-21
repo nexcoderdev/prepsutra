@@ -1,4 +1,4 @@
-import { aiConfigured, cleanBank, dailyNeuronBudget, neuronsUsedToday, syncExams, topUpBank } from "@tk/db";
+import { cleanBank, dailyNeuronBudget, neuronsUsedToday, syncExams, topUpBank } from "@tk/db";
 import { checkCronAuth, errorMessage, json } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -14,7 +14,9 @@ const RUNS_PER_DAY = 8;
  * 1. cleans the bank (hides questions that need a figure / look cut off / have broken math),
  * 2. generates questions for the topics that are shortest across ALL exams (popular exams first),
  *    3 Worker calls in parallel, within this run's share of the Workers AI daily neuron budget.
- * Optional: ?exam=<slug> to top up one exam only, ?calls=N to cap Worker calls, ?clean=0 to skip cleaning.
+ * 0. seeds procedural (GEN) questions — computed answers + generated figures — so every full mock can fill without AI,
+ * Optional: ?exam=<slug> to top up one exam only, ?calls=N to cap Worker calls, ?clean=0 to skip cleaning,
+ *           ?gen=N max new generated questions (default 1500, 0 = skip), ?ai=0 to skip Workers AI.
  */
 export async function GET(req: Request) {
   const denied = checkCronAuth(req.headers.get("authorization"));
@@ -23,15 +25,16 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     await syncExams();
     const clean = url.searchParams.get("clean") === "0" ? null : await cleanBank({ budgetMs: 60_000 });
-    if (!aiConfigured()) return json({ ok: true, clean, skipped: "AI_WORKER_URL / AI_WORKER_KEY not configured on the admin project" });
     const only = url.searchParams.get("exam");
     const calls = Math.min(40, Math.max(1, Number(url.searchParams.get("calls")) || 24));
     const budget = dailyNeuronBudget();
     const used = await neuronsUsedToday();
     const runsLeft = Math.max(1, Math.ceil(((24 - new Date().getUTCHours()) / 24) * RUNS_PER_DAY));
     const runNeurons = Math.max(600, Math.ceil((budget * 0.8 - used) / runsLeft));
-    const stats = await topUpBank({ budgetMs: 220_000, maxCalls: calls, perCall: 5, concurrency: 3, runNeurons, slugs: only ? [only] : undefined });
-    console.log("[mock-topup]", JSON.stringify({ neurons: stats.neurons, neuronsToday: stats.neuronsToday, inserted: stats.inserted, stoppedBy: stats.stoppedBy }));
+    const genMax = url.searchParams.has("gen") ? Math.max(0, Number(url.searchParams.get("gen")) || 0) : 1500;
+    const noAi = url.searchParams.get("ai") === "0";
+    const stats = await topUpBank({ budgetMs: 220_000, maxCalls: noAi ? 0 : calls, perCall: 5, concurrency: 3, runNeurons, slugs: only ? [only] : undefined, gen: genMax > 0, genMax });
+    console.log("[mock-topup]", JSON.stringify({ gen: stats.gen?.inserted, genFallback: stats.genFallback, aiBlockedUntil: stats.aiBlockedUntil, neurons: stats.neurons, neuronsToday: stats.neuronsToday, inserted: stats.inserted, stoppedBy: stats.stoppedBy }));
     return json({ ok: true, clean, runNeurons, stats });
   } catch (err) {
     return json({ ok: false, error: errorMessage(err) }, 500);

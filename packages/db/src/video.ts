@@ -5,7 +5,7 @@
 import { prisma } from "./client";
 import { EXAMS, getExam, idealSecondsPerQuestion, sectionForTopic } from "./exams";
 import { aiConfigured, aiExtractTopics, aiGenerate } from "./ai";
-import { createTrendingMock, dailyNeuronBudget, insertQuestions, neuronsOf, neuronsUsedToday, recordNeurons } from "./mockbank";
+import { aiBlockedUntil, blockAi, createTrendingMock, dailyNeuronBudget, insertQuestions, isAiLimitError, neuronsOf, neuronsUsedToday, recordNeurons } from "./mockbank";
 import { isLikelyLesson, isValidChannelId, parseYoutubeFeed, youtubeFeedUrl, type FeedVideo } from "./mock/youtube";
 import { DEFAULT_VIDEO_CHANNELS } from "./constants";
 
@@ -29,7 +29,7 @@ export async function ensureDefaultChannels(): Promise<void> {
 
 async function fetchFeed(channelId: string): Promise<FeedVideo[]> {
   const res = await fetch(youtubeFeedUrl(channelId), {
-    headers: { "user-agent": "Mozilla/5.0 (compatible; PrepSutraBot/1.0)" },
+    headers: { "user-agent": "Mozilla/5.0 (compatible; TayyarixBot/1.0)" },
     signal: AbortSignal.timeout(12_000),
     cache: "no-store",
   });
@@ -80,11 +80,19 @@ export async function runVideoTopics(opts: { budgetMs: number; maxTopics: number
     return { ...stats, skipped: "AI worker not configured — videos recorded, no questions generated" };
   }
 
+  // Workers AI quota blocked (4006): leave the videos unseen so a later run picks them up.
+  const blocked = await aiBlockedUntil();
+  if (blocked) return { ...stats, skipped: `Workers AI quota blocked until ${blocked.toISOString()} — videos kept for the next run` };
+
   const { hits, error } = await aiExtractTopics(
     batch.map((v) => v.title),
     EXAMS.map((e) => ({ slug: e.slug, name: e.name })),
   );
   if (error) stats.errors.push(`topics: ${error}`);
+  if (error && isAiLimitError(error)) {
+    await blockAi(error);
+    return { ...stats, skipped: "Workers AI daily limit (4006) — videos kept for the next run" };
+  }
   await prisma.videoSeen.createMany({
     data: batch.map((v, i) => ({
       videoId: v.videoId,
@@ -118,6 +126,10 @@ export async function runVideoTopics(opts: { budgetMs: number; maxTopics: number
     await recordNeurons(neuronsOf(r));
     if (r.error) {
       stats.errors.push(`generate ${key}: ${r.error}`);
+      if (isAiLimitError(r.error)) {
+        await blockAi(r.error);
+        break;
+      }
       continue;
     }
     const sec = sectionForTopic(exam, h.subject, h.topic);

@@ -1,4 +1,4 @@
-# PrepSutra
+# Tayyarix (repo: prepsutra)
 
 **Hindi competitive-exam prep websites ka free aggregator.**
 Ek discovery agent web par Hindi exam-prep sites dhoondhta hai (DuckDuckGo → optional Serper), unhe Jina Reader se padhkar category/language guess karta hai, original/paid brands (Testbook, Adda247, Unacademy …) ko **kabhi** list nahi karta, aur ek health monitor har 6 ghante sites ko ping karke dead sites ko alag "Deleted websites" page par bhej deta hai. Piracy/leak jaisi sites (e.g. "cracked apk", "leak", "लीक") public nahi hoti — wo FLAGGED hoke sirf admin ko dikhti hain.
@@ -75,7 +75,7 @@ For both: Framework = Next.js, keep the default build/install commands (each app
 |---|---|
 | `DATABASE_URL` | Neon **pooled** string |
 | `REVALIDATE_SECRET` | random string (same value in admin) |
-| `NEXT_PUBLIC_SITE_NAME` | e.g. `PrepSutra` |
+| `NEXT_PUBLIC_SITE_NAME` | e.g. `Tayyarix` |
 | `NEXT_PUBLIC_SITE_URL` | e.g. `https://taiyari-kosh-web.vercel.app` |
 
 **apps/admin**

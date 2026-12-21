@@ -19,6 +19,7 @@ import {
 } from "@/lib/store";
 import { DIFF_LABEL, OPTION_LETTERS, TONE_CLASS, fmtClock, fmtDur, fmtMarks, sourceBadge, type SourceT } from "./labels";
 import { MathText } from "./MathText";
+import { Figure } from "./Figure";
 import { ReportButton } from "./ReportButton";
 import { Scratchpad } from "./Scratchpad";
 import { Calculator } from "./Calculator";
@@ -37,6 +38,8 @@ export interface TestQuestion {
   pyqStyle: boolean;
   year: number | null;
   shift: string | null;
+  stemSvg?: string | null;
+  optionSvgs?: string[];
 }
 export interface TestSection {
   id: string;
@@ -405,6 +408,7 @@ export function TestRunner({
 
   const qText = curLang === "hi" ? q.questionHi : q.questionEn;
   const opts = curLang === "hi" ? q.optionsHi : q.optionsEn;
+  const figOpts = Boolean(q.optionSvgs && q.optionSvgs.length === 4 && q.optionSvgs.every(Boolean));
   const badge = sourceBadge(q);
   const lowTime = remaining < 60;
   const sectionTabs = mock.sections.filter((s) => papers[paper]!.sectionIds.includes(s.id));
@@ -576,13 +580,15 @@ export function TestRunner({
                   <ReportButton qid={q.id} mockId={mock.id} className="ps-mini-btn ml-auto" />
                 </div>
                 <MathText as="h2" text={qText} lang={curLang} className="ps-question mt-3" />
-                <div className="mt-4 grid gap-2.5" role="radiogroup" aria-label="Options">
+                {q.stemSvg ? <Figure svg={q.stemSvg} label={curLang === "hi" ? "प्रश्न आकृति" : "Question figure"} /> : null}
+                <div className={`mt-4 grid gap-2.5 ${figOpts ? "grid-cols-2" : ""}`} role="radiogroup" aria-label="Options">
                   {opts.map((o, i) => {
                     const sel = answers[q.id] === i;
+                    const fig = figOpts ? q.optionSvgs![i] : "";
                     return (
-                      <button key={i} type="button" role="radio" aria-checked={sel} onClick={() => choose(i)} className={`ps-opt ${sel ? "ps-opt-on" : ""}`} lang={curLang}>
+                      <button key={i} type="button" role="radio" aria-checked={sel} aria-label={fig ? `${OPTION_LETTERS[i]}: ${o}` : undefined} onClick={() => choose(i)} className={`ps-opt ${fig ? "ps-opt-fig" : ""} ${sel ? "ps-opt-on" : ""}`} lang={curLang}>
                         <span className="ps-opt-key">{OPTION_LETTERS[i]}</span>
-                        <MathText text={o} className="min-w-0 flex-1 pt-[3px] [overflow-wrap:anywhere]" />
+                        {fig ? <Figure svg={fig} label={o} variant="option" /> : <MathText text={o} className="min-w-0 flex-1 pt-[3px] [overflow-wrap:anywhere]" />}
                         {sel ? (
                           <svg aria-hidden viewBox="0 0 24 24" className="mt-1 h-4 w-4 shrink-0 text-[var(--t-accent)]" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M5 12l5 5L20 7" />

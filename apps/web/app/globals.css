@@ -376,3 +376,20 @@ textarea:focus-visible {
 .ps-test[data-theme="light"] .bg-emerald-400\/15 { background: #d1fae5; }
 .ps-test[data-theme="light"] .bg-amber-400\/15 { background: #fef3c7; }
 .ps-test[data-theme="light"] .bg-fuchsia-400\/15 { background: #fae8ff; }
+
+/* Generated figures (SVG in currentColor): readable at 393px, themed by the surrounding text colour. */
+.ps-fig { color: inherit; line-height: 0; }
+.ps-fig svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.ps-fig-stem {
+  @apply mt-3 inline-block max-w-full overflow-x-auto rounded-xl p-2;
+  border: 1px solid var(--t-border, rgba(255, 255, 255, 0.12));
+  background: var(--t-panel, rgba(255, 255, 255, 0.03));
+}
+.ps-fig-stem svg { min-width: min(100%, 220px); }
+.ps-fig-opt { @apply flex w-full justify-center; }
+.ps-fig-opt svg { width: 100%; max-width: 116px; }
+.ps-opt-fig { @apply flex-col items-center gap-1 px-2 py-2; min-height: 0; }
+@media print {
+  .ps-fig, .ps-fig * { color: #111111 !important; }
+  .ps-fig-stem { border-color: #999999 !important; background: transparent !important; }
+}

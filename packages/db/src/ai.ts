@@ -5,6 +5,7 @@
  */
 import { SUBJECTS, TOPICS, isKnownTopic } from "./exams/topics";
 import { validateGenerated, type QuestionInput } from "./mock/validate";
+import { isVisualTopic } from "./mock/quality";
 
 export interface AiConfig {
   url: string;
@@ -74,6 +75,8 @@ export interface GenerateResult {
 export const EST_NEURONS_PER_CALL = 500;
 
 export async function aiGenerate(p: GenerateParams, timeoutMs = 55_000): Promise<GenerateResult> {
+  // Figure topics are written only by the procedural generators (real SVG figures) — never by the AI.
+  if (isVisualTopic(p.subject, p.topic)) return { questions: [], dropped: 0, error: "figure topic: AI never writes these (procedural generators only)" };
   const subjectName = (SUBJECTS as Record<string, { en: string }>)[p.subject]?.en ?? p.subject;
   const topicName = (TOPICS as Record<string, Record<string, { en: string; hi: string }>>)[p.subject]?.[p.topic];
   const r = await post<{ ok: boolean; questions?: unknown; dropped?: number; reasons?: string[]; usage?: AiUsage; error?: string }>(

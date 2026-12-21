@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getLang, isBookmarked, setLang as persistLang, toggleBookmark, type Lang } from "@/lib/store";
 import { DIFF_LABEL, OPTION_LETTERS, TONE_CLASS, fmtDur, sourceBadge, type SourceT } from "./labels";
 import { MathText } from "./MathText";
+import { Figure } from "./Figure";
 import { ReportButton } from "./ReportButton";
 
 export interface SolutionItem {
@@ -18,6 +19,8 @@ export interface SolutionItem {
   questionHi: string;
   optionsEn: string[];
   optionsHi: string[];
+  stemSvg?: string | null;
+  optionSvgs?: string[];
   answerIndex: number;
   choice: number | null;
   status: "correct" | "wrong" | "skipped" | "review";
@@ -62,6 +65,7 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
   const lang = own ?? langProp ?? "hi";
   const hi = lang === "hi";
   const opts = hi ? item.optionsHi : item.optionsEn;
+  const figOpts = Boolean(item.optionSvgs && item.optionSvgs.length === 4 && item.optionSvgs.every(Boolean));
   const reasons = hi ? item.wrongReasonsHi : item.wrongReasonsEn;
   const badge = sourceBadge(item);
   const st = STATUS[item.status];
@@ -105,11 +109,13 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
       </header>
 
       <MathText as="h3" text={hi ? item.questionHi : item.questionEn} lang={lang} className="mt-3 text-[17px] font-medium leading-relaxed text-white" />
+      {item.stemSvg ? <div className="text-slate-100"><Figure svg={item.stemSvg} label={hi ? "प्रश्न आकृति" : "Question figure"} /></div> : null}
 
-      <ol className="mt-3 grid gap-2">
+      <ol className={`mt-3 grid gap-2 ${figOpts ? "grid-cols-2" : ""}`}>
         {opts.map((o, i) => {
           const correct = i === item.answerIndex;
           const mine = i === item.choice;
+          const fig = figOpts ? item.optionSvgs![i] : "";
           return (
             <li
               key={i}
@@ -121,8 +127,8 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
                 <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${correct ? "bg-emerald-400 text-ink-950" : mine ? "bg-rose-400 text-ink-950" : "bg-white/10"}`}>
                   {OPTION_LETTERS[i]}
                 </span>
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" lang={lang}>
-                  <MathText text={o} />
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-slate-100" lang={lang}>
+                  {fig ? <Figure svg={fig} label={o} variant="option" /> : <MathText text={o} />}
                   {correct ? <span className="ml-2 text-xs font-semibold text-emerald-300">✓ {hi ? "सही उत्तर" : "Correct answer"}</span> : null}
                   {mine && !correct ? <span className="ml-2 text-xs font-semibold text-rose-300">✗ {hi ? "आपका उत्तर" : "Your answer"}</span> : null}
                   {mine && correct ? <span className="ml-2 text-xs text-emerald-200">({hi ? "आपका उत्तर" : "your answer"})</span> : null}
@@ -166,7 +172,11 @@ export function SolutionCard({ item, lang: langProp, onLang }: { item: SolutionI
             {hi ? "जिस वीडियो से टॉपिक लिया" : "Topic from this video"} ↗
           </a>
         ) : null}
-        {item.source !== "PYQ" ? <span>{hi ? "AI/नमूना प्रश्न — असली PYQ नहीं" : "AI / sample question — not a real past-paper question"}</span> : null}
+        {item.source === "GEN" ? (
+          <span>{hi ? "प्रोग्राम से बना अभ्यास प्रश्न — उत्तर गणना से जाँचा गया, असली PYQ नहीं" : "Generated practice question — answer computed by the program, not a real past-paper question"}</span>
+        ) : item.source !== "PYQ" ? (
+          <span>{hi ? "AI/नमूना प्रश्न — असली PYQ नहीं" : "AI / sample question — not a real past-paper question"}</span>
+        ) : null}
         {item.verified ? <span className="text-emerald-400/80">✓ {hi ? "समीक्षित" : "reviewed"}</span> : null}
         <span className="ml-auto print:hidden">
           <ReportButton qid={item.id} className="text-slate-300 hover:border-neon/50 hover:text-neon" />

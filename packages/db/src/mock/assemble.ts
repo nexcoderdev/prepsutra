@@ -4,9 +4,8 @@
  * questions written for the same exam, a PYQ/AI mix and a sensible difficulty spread.
  */
 import type { TopicWeight } from "../exams/types";
-import { isVisualTopic } from "./quality";
 
-export type Source = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE";
+export type Source = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE" | "GEN";
 export type Diff = "EASY" | "MEDIUM" | "HARD";
 export type DifficultyChoice = Diff | "MIXED";
 
@@ -156,10 +155,12 @@ export function assembleMock(blueprint: BlueprintSection[], pool: PoolQuestion[]
     else byKey.set(k, [q]);
   }
 
+  // Generated (GEN) questions are the final fill: an unseen AI/PYQ/sample question of the topic comes first,
+  // an unseen generated one next, and anything already seen last. Figure topics only have GEN questions.
   const tier = (q: PoolQuestion): number => {
     const seen = exclude.has(q.id) ? 10 : 0;
-    const affinity = q.examSlug === opts.examSlug ? 0 : q.examSlug && family.has(q.examSlug) ? 1 : 2;
-    return seen + affinity;
+    const affinity = q.source === "GEN" ? 0 : q.examSlug === opts.examSlug ? 0 : q.examSlug && family.has(q.examSlug) ? 1 : 2;
+    return seen + affinity + (q.source === "GEN" ? 5 : 0);
   };
 
   /** Pick one question from candidates honouring tier, PYQ share and difficulty target. */
@@ -188,9 +189,7 @@ export function assembleMock(blueprint: BlueprintSection[], pool: PoolQuestion[]
   const sections: AssembledSection[] = blueprint.map((bs) => {
     const ids: string[] = [];
     const shortTopics: Record<string, number> = {};
-    // Picture-only topics (figure counting, mirror images …) cannot be shown as text: their share goes to the rest.
-    const textTopics = bs.topics.filter((t) => !isVisualTopic(t.subject, t.topic));
-    const topics = textTopics.length ? textTopics : bs.topics;
+    const topics = bs.topics;
     const counts = allocate(
       topics.map((t) => t.weight),
       bs.count,
@@ -221,7 +220,7 @@ export function assembleMock(blueprint: BlueprintSection[], pool: PoolQuestion[]
       }
       if (carry > 0) {
         const subjects = new Set(bs.topics.map((t) => t.subject));
-        const inSubjects = pool.filter((q) => subjects.has(q.subject as never) && !isVisualTopic(q.subject, q.topic));
+        const inSubjects = pool.filter((q) => subjects.has(q.subject as never));
         while (carry > 0) {
           const q = takeOne(inSubjects);
           if (!q) break;

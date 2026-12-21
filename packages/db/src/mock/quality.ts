@@ -163,8 +163,19 @@ export function qualityIssue(q: QualityFields): string {
   return "";
 }
 
-/** Topics that are only ever asked with pictures; the bank never asks the AI for them and mocks skip them. */
-export const VISUAL_TOPICS = new Set(["reasoning:mirror-water", "reasoning:paper-folding", "reasoning:embedded-figure", "reasoning:counting-figures"]);
+/**
+ * Topics that are only ever asked with pictures. The AI must NEVER write them (it would produce text that refers to a
+ * missing figure): top-ups and live fills skip them and the bank cleaner hides any AI question in them.
+ * Only the procedural generators (packages/db/src/gen, source GEN) write these, with real SVG figures.
+ */
+export const VISUAL_TOPICS = new Set([
+  "reasoning:mirror-water",
+  "reasoning:paper-folding",
+  "reasoning:embedded-figure",
+  "reasoning:counting-figures",
+  "reasoning:figure-series",
+  "reasoning:figure-classification",
+]);
 export function isVisualTopic(subject: string, topic: string): boolean {
   return VISUAL_TOPICS.has(`${subject}:${topic}`);
 }

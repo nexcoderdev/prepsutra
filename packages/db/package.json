@@ -10,7 +10,9 @@
     "./pure": "./src/pure.ts",
     "./exams": "./src/exams/index.ts",
     "./mock": "./src/mock/index.ts",
-    "./math": "./src/mock/math.ts"
+    "./math": "./src/mock/math.ts",
+    "./gen": "./src/gen/index.ts",
+    "./figure": "./src/mock/figure.ts"
   },
   "scripts": {
     "generate": "prisma generate --schema prisma/schema.prisma",

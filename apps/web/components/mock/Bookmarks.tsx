@@ -13,6 +13,8 @@ interface ApiQuestion {
   questionEn: string;
   optionsHi: string[];
   optionsEn: string[];
+  stemSvg?: string | null;
+  optionSvgs?: string[];
   answerIndex: number;
   explanationHi: string;
   explanationEn: string;
