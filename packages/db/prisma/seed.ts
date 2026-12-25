@@ -1,10 +1,8 @@
 /**
- * Idempotent seed: admin user, default settings, sample websites.
+ * Idempotent seed: default settings, sample websites, mock bank (+ optional legacy admin user).
  *   npm run db:seed            (from repo root)
  *
- * Admin password comes ONLY from the ADMIN_PASSWORD env var — there is no default in code.
- * The .env.example placeholder is refused. Re-running the seed with a new ADMIN_PASSWORD rotates it.
- * The password is never printed.
+ * Optional legacy admin user: only when ADMIN_PASSWORD is set (env only, placeholder refused, never printed).
  */
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/client";
@@ -76,20 +74,24 @@ const DELETED_SAMPLES = [
 ];
 
 async function main() {
-  const email = (process.env.ADMIN_EMAIL || DEV_DEFAULT_EMAIL).trim().toLowerCase();
+  // The admin panel was removed; a login user is only created when ADMIN_PASSWORD is set (legacy, optional).
   const password = process.env.ADMIN_PASSWORD ?? "";
-  if (!password) throw new Error("ADMIN_PASSWORD is not set. Put a strong password in the env (never in code) and re-run the seed.");
-  if (PLACEHOLDER_PASSWORDS.has(password.trim().toLowerCase())) {
-    throw new Error("ADMIN_PASSWORD is still a placeholder value — change it to your own strong password.");
+  if (!password) {
+    console.log("• ADMIN_PASSWORD not set — skipping admin user (no admin panel any more)");
+  } else {
+    const email = (process.env.ADMIN_EMAIL || DEV_DEFAULT_EMAIL).trim().toLowerCase();
+    if (PLACEHOLDER_PASSWORDS.has(password.trim().toLowerCase())) {
+      throw new Error("ADMIN_PASSWORD is still a placeholder value — change it to your own strong password.");
+    }
+    if (password.length < 10) throw new Error("ADMIN_PASSWORD must be at least 10 characters.");
+    const hash = await bcrypt.hash(password, 10);
+    await prisma.user.upsert({
+      where: { email },
+      create: { email, name: "Admin", password: hash, role: "ADMIN" },
+      update: { password: hash, role: "ADMIN" },
+    });
+    console.log(`✓ admin user ensured: ${email} (password taken from env, not printed)`);
   }
-  if (password.length < 10) throw new Error("ADMIN_PASSWORD must be at least 10 characters.");
-  const hash = await bcrypt.hash(password, 10);
-  await prisma.user.upsert({
-    where: { email },
-    create: { email, name: "Admin", password: hash, role: "ADMIN" },
-    update: { password: hash, role: "ADMIN" },
-  });
-  console.log(`✓ admin user ensured: ${email} (password taken from env, not printed)`);
 
   const d = defaultSettings();
   const settings: Array<[string, unknown]> = [

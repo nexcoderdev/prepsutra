@@ -26,7 +26,7 @@ describe("answer key never reaches the test screen", () => {
 });
 
 describe("security headers", () => {
-  for (const app of ["web", "admin"]) {
+  for (const app of ["web"]) {
     it(`${app}: CSP, HSTS, DENY framing, nosniff, no powered-by, no browser source maps`, async () => {
       const cfg = require(`../apps/${app}/next.config.js`);
       expect(cfg.poweredByHeader).toBe(false);
@@ -42,4 +42,23 @@ describe("security headers", () => {
       expect(h["permissions-policy"]).toContain("camera=()");
     });
   }
+});
+
+describe("cron auth (apps/web/api/cron/*)", () => {
+  it("rejects missing / wrong bearer tokens and accepts the exact CRON_SECRET", async () => {
+    const { checkCronAuth } = await import("../apps/web/lib/cron");
+    const prev = process.env.CRON_SECRET;
+    try {
+      delete process.env.CRON_SECRET;
+      expect(checkCronAuth("Bearer x")?.status).toBe(503);
+      process.env.CRON_SECRET = "s3cret-value";
+      expect(checkCronAuth(null)?.status).toBe(401);
+      expect(checkCronAuth("Bearer wrong")?.status).toBe(401);
+      expect(checkCronAuth("Bearer s3cret-valuE")?.status).toBe(401);
+      expect(checkCronAuth("Bearer s3cret-value")).toBeNull();
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prev;
+    }
+  });
 });

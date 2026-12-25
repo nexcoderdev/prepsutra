@@ -1,18 +1,18 @@
 # Deploying the Mock Test platform
 
-The mock platform ships inside the existing monorepo. Nothing else changes: the website directory, the admin
-and the discovery/health crons keep working exactly as before. **All schema changes are additive** (new tables
-and enums only) and are applied by the admin build's `npm run db:setup` (`prisma db push` + fts + seed).
+The mock platform ships inside the monorepo (one Vercel project, `apps/web`; the admin panel was removed and its
+crons moved to `apps/web/app/api/cron/*`). **All schema changes are additive** (new tables and enums only) and are
+applied with `npm run db:setup` (`prisma db push` + fts + seed) — run it from your machine or as the web project's build step.
 
 What works with zero new configuration:
 
 - 32 exams (pattern, syllabus, strategy, official links) from `packages/db/src/exams/registry.ts`, synced to the `Exam` table by the seed.
 - 76 hand-written starter questions (`source = SAMPLE`, not PYQ) so mocks, daily quiz, results and solutions work on first deploy.
-- Full mocks, sectional mocks, topic mocks, daily quiz, results with per-question analysis, history/streak/bookmarks (localStorage), PYQ import in admin.
+- Full mocks, sectional mocks, topic mocks, daily quiz, results with per-question analysis, history/streak/bookmarks (localStorage).
 
 What needs the AI Worker (otherwise it is skipped gracefully, the site keeps serving the existing bank):
 
-- AI top-up of the bank (`/api/mock/topup` on web, `/api/cron/mock-topup` on admin, "Top up now" in admin).
+- AI top-up of the bank (`/api/mock/topup` and `/api/cron/mock-topup`, both on web).
 - Trending-topic mocks from YouTube (`/api/cron/video-topics`) — without AI it only records new videos.
 
 ---
@@ -23,15 +23,13 @@ What needs the AI Worker (otherwise it is skipped gracefully, the site keeps ser
 |---|---|---|
 | Vercel **web** project (`prepsutra-web`) | `AI_WORKER_URL` | `https://prepsutra-ai.<your-subdomain>.workers.dev` (no trailing slash) |
 | Vercel **web** project | `AI_WORKER_KEY` | same random string as the Worker's `PS_KEY` |
-| Vercel **admin** project (`prepsutra-admin`) | `AI_WORKER_URL` | same as above |
-| Vercel **admin** project | `AI_WORKER_KEY` | same as above |
 | Cloudflare Worker `prepsutra-ai` | `PS_KEY` (**secret**) | a long random string, e.g. `openssl rand -hex 32` |
 | Cloudflare Worker `prepsutra-ai` | `AI` (**Workers AI binding**) | binding name exactly `AI` |
 | Cloudflare Worker `prepsutra-ai` (optional) | `ALLOWED_ORIGINS` (variable) | `https://prepsutra-web.vercel.app` (default already includes it + `http://localhost:3000`) |
 
-Both keys are read server-side only (`packages/db/src/ai.ts`). After adding them, redeploy both Vercel projects.
+Both keys are read server-side only (`packages/db/src/ai.ts`). After adding them, redeploy the web project.
 
-Existing variables are unchanged (`DATABASE_URL`, `REVALIDATE_SECRET`, `AUTH_SECRET`, `CRON_SECRET`, `WEB_URL`, …).
+Other web variables: `DATABASE_URL`, `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL`, … (see README).
 
 ## 2. Deploy the Worker (Cloudflare dashboard, copy-paste)
 
@@ -65,7 +63,7 @@ Endpoints:
 Workers AI free tier: 10,000 neurons/day (resets 00:00 UTC). Since Dec 2026 Llama 4 Scout writes the questions and
 Llama 3.3 70B checks every answer: one 5-question `/generate` call costs **≈250–480 neurons** (measured; the Worker
 returns `usage.neurons`), i.e. roughly 20–35 calls ≈ 60–110 new questions per day on the free tier. The app keeps a
-per-day counter (`Setting aiNeurons:<UTC date>`, shown on admin → Mock bank): top-ups stop at 80 % of
+per-day counter (`Setting aiNeurons:<UTC date>`): top-ups stop at 80 % of
 `AI_DAILY_NEURONS` (default 10000) and spread it over the day's runs; the rest is kept for filling a short mock live
 (`/api/mock/new` generates the missing questions within ~45 s). On a Workers Paid plan set `AI_DAILY_NEURONS` higher on
 both Vercel projects.
@@ -74,7 +72,7 @@ Quality rules (worker + `packages/db/src/mock/quality.ts`): no question may need
 image or mirror/water image; truncated stems (ending in `,` / `says` / a bare `Conclusions:`; unbalanced quotes,
 brackets or `$`) are dropped; line breaks are kept (syllogisms, data rows, series); maths is LaTeX in `$…$` rendered
 with KaTeX. Picture-only topics (figure counting, mirror/water images, paper folding, embedded figures, figure series, figure
-odd-one-out) are NEVER written by the AI. Students can report a question; 2 reports hide it (admin → Reports).
+odd-one-out) are NEVER written by the AI. Students can report a question; 2 reports hide it (`QuestionReport` table).
 
 ### Generated questions (source `GEN`, label “Practice · generated”)
 
@@ -85,13 +83,13 @@ independent method (`tests/generators.test.ts`): figure topics with real SVG fig
 mixture, partnership, mensuration, quadratic, DI tables, coding-decoding, direction, ranking, analogy, missing number,
 classification, calendar/clock, inequality, dictionary order).
 
-- The admin build's seed tops every generator topic up to its target (`seedGeneratedBank`; `SKIP_GEN_SEED=1` to skip).
-- Every top-up (cron / admin “Top up now” / web background) seeds GEN first, then calls Workers AI; a failed AI call
+- The seed (`npm run db:seed`) tops every generator topic up to its target (`seedGeneratedBank`; `SKIP_GEN_SEED=1` to skip).
+- Every top-up (cron / web background) seeds GEN first, then calls Workers AI; a failed AI call
   falls back to the topic's generator.
 - Mock assembly prefers unseen PYQ/AI/sample questions; GEN is the final fill before live AI, so full mocks always
   reach their count instantly.
 - Workers AI error 4006 (daily free allocation used up) sets `Setting aiQuotaBlock` = next 00:00 UTC + 10 min: AI is
-  skipped until then (shown on admin → Mock bank); the next top-up probes with a single call first.
+  skipped until then; the next top-up probes with a single call first.
 
 ## 3. GitHub Actions
 
@@ -99,18 +97,18 @@ New workflow: `.github/workflows/video-topics.yml` (modeled on `discovery.yml`).
 
 | Job | Schedule | Calls |
 |---|---|---|
-| `video-topics` | daily 02:15 UTC (07:45 IST) | `GET {ADMIN_URL}/api/cron/video-topics` |
-| `mock-topup` | every 3 h at :45 | `GET {ADMIN_URL}/api/cron/mock-topup` — cleans the bank, then tops up the shortest topics across **all** exams (popular first), 3 Worker calls in parallel, within this run's share of the daily neuron budget |
-| `bank-clean` | manual only | `GET {ADMIN_URL}/api/cron/bank-clean` — hide figure-dependent / truncated / broken-math questions, repair fixable text |
+| `video-topics` | daily 02:15 UTC (07:45 IST) | `GET {WEB_URL}/api/cron/video-topics` |
+| `mock-topup` | every 3 h at :45 | `GET {WEB_URL}/api/cron/mock-topup` — cleans the bank, then tops up the shortest topics across **all** exams (popular first), 3 Worker calls in parallel, within this run's share of the daily neuron budget |
+| `bank-clean` | manual only | `GET {WEB_URL}/api/cron/bank-clean` — hide figure-dependent / truncated / broken-math questions, repair fixable text |
 
-Secrets needed: **`ADMIN_URL`** and **`CRON_SECRET`** — the same two the existing discovery/health workflows already use. Nothing new.
+Secrets needed: **`CRON_SECRET`** (same value as the web project). `WEB_URL` is optional and defaults to `https://tayyarix.vercel.app`.
 Run it once by hand: Actions → "Mock bank (video topics + top-up)" → Run workflow.
 
 Both routes are protected by `checkCronAuth` (`Authorization: Bearer $CRON_SECRET`), like the existing crons.
 
 ## 4. YouTube channels
 
-Seeded create-only into the `VideoChannel` table (edit in admin → **Video channels**). Verified on 2026-12-18 by fetching
+Seeded create-only into the `VideoChannel` table (edit the `VideoChannel` table directly). Verified on 2026-12-18 by fetching
 `https://www.youtube.com/feeds/videos.xml?channel_id=<id>` and checking the feed title:
 
 | Channel | Channel id |
@@ -120,22 +118,20 @@ Seeded create-only into the `VideoChannel` table (edit in admin → **Video chan
 | Parcham Classes | `UC9IBv9i3bTd6zKS2hlj7-Bw` |
 | Khan Global Studies | `UC7krt1E6XvrywJBu0ZOyq3Q` |
 
-TODO (admin): add more channels from the admin page — it fetches the feed to verify each new id.
+TODO: add more channels by inserting rows into `VideoChannel` (verify each id's feed first).
 
 ## 5. PYQ honesty
 
-- `source = PYQ` is only created by the admin **PYQ import** page, and every row must have a `year` and a `sourceRef`.
+- `source = PYQ` rows must have a `year` and a `sourceRef` (`parsePyqImport` in `packages/db/src/mock/pyq-import.ts`; the admin import page was removed).
 - AI questions are `source = AI` (or `VIDEO_TOPIC`) with `pyqStyle = true` and are labelled **“AI · PYQ pattern”** everywhere in the UI.
 - Starter questions are `source = SAMPLE` and labelled **“Sample”**.
-- Admin → **Questions** lets you verify, fix the answer of, or delete any question.
 
 ## 6. Local development
 
 ```bash
 npm install
-# packages/db/.env with DATABASE_URL + DIRECT_URL (+ ADMIN_EMAIL / ADMIN_PASSWORD)
+# packages/db/.env with DATABASE_URL + DIRECT_URL
 npm run db:setup        # creates the new tables, syncs exams, inserts sample questions
 npm run dev:web         # http://localhost:3000/mock
-npm run dev:admin       # http://localhost:3001/bank, /questions, /pyq, /channels
 npm run typecheck && npm test
 ```
