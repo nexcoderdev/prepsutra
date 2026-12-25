@@ -548,6 +548,21 @@ export function unreplacedHidden(questionIds: string[], visible: Set<string>, se
   return questionIds.filter((q) => !visible.has(q) && !done.has(q));
 }
 
+/**
+ * Full questions (answers + solutions) only for ids that were in a mock this anonymous device has submitted an attempt
+ * for. Used by public endpoints so the answer key of a running test can never be fetched by id.
+ */
+export async function getQuestionsFullForAnon(ids: string[], anonId: string): Promise<FullQuestion[]> {
+  if (ids.length === 0) return [];
+  const safeAnon = anonId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  if (!safeAnon) return [];
+  const attempts = await prisma.attempt.findMany({ where: { anonId: safeAnon }, select: { mockId: true }, distinct: ["mockId"], take: 2000 });
+  if (attempts.length === 0) return [];
+  const mocks = await prisma.mock.findMany({ where: { id: { in: attempts.map((a) => a.mockId) }, questionIds: { hasSome: ids } }, select: { questionIds: true } });
+  const allowed = new Set(mocks.flatMap((m) => m.questionIds));
+  return getQuestionsFull(ids.filter((id) => allowed.has(id)));
+}
+
 export async function getQuestionsFull(ids: string[]): Promise<FullQuestion[]> {
   if (ids.length === 0) return [];
   const rows = await prisma.question.findMany({ where: { id: { in: ids.slice(0, 500) } }, select: fullQuestionSelect });
