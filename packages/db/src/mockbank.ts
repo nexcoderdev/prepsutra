@@ -12,7 +12,7 @@ import { buildDailySpec, buildMockSpec, istDateKey, type MockRequest, type MockS
 import { liveLayout, scoreAttempt, type AnswerInput, type KeyInfo, type MockSectionInfo, type QuestionOutcome } from "./mock/score";
 import { fnv1a64, questionHash, type QuestionInput } from "./mock/validate";
 import { isVisualTopic, normalizeLine, normalizeText, qualityIssue, restoreLineBreaks } from "./mock/quality";
-import { generateQuestions, hasGenerator, generatorKeys, type GenQuestion } from "./gen";
+import { fillKeysFor, genFillTiers, generateQuestions, generatorKeys, generatorKeysForSubject, hasGenerator, type GenQuestion } from "./gen";
 
 export type QuestionSourceT = "PYQ" | "AI" | "VIDEO_TOPIC" | "SAMPLE" | "GEN";
 
@@ -83,6 +83,24 @@ export async function insertQuestions(items: NewQuestion[]): Promise<{ inserted:
   }));
   const created = await prisma.question.createManyAndReturn({ data: rows, skipDuplicates: true, select: { id: true } });
   return { inserted: created.length, ids: created.map((c) => c.id), duplicates: rows.length - created.length };
+}
+
+/**
+ * Insert questions and return a usable id for EVERY row, in input order: the new row's id, or — when the question
+ * already exists (same hash) — the existing row's id (unless that row is hidden). Rows without an id are skipped.
+ */
+export async function insertOrReuse(items: NewQuestion[]): Promise<{ inserted: number; ids: string[] }> {
+  if (items.length === 0) return { inserted: 0, ids: [] };
+  const hashes = items.map((q) => questionHash(q));
+  const ins = await insertQuestions(items);
+  const rows = await prisma.question.findMany({ where: { hash: { in: [...new Set(hashes)] }, hidden: false }, select: { id: true, hash: true } });
+  const byHash = new Map(rows.map((r) => [r.hash, r.id]));
+  const ids: string[] = [];
+  for (const h of hashes) {
+    const id = byHash.get(h);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return { inserted: ins.inserted, ids };
 }
 
 /** Bank size per subject:topic (all sources, or only / all but the given sources). */
@@ -196,12 +214,17 @@ export async function createMock(examSlug: string, req: MockRequest, opts: Creat
   let neurons = 0;
   let procedural = 0;
   // 1) instant: procedural generators fill whatever the bank could not (no AI, no waiting)
-  if (shortfall > 0) {
-    const fill = await genFill(spec, result.sections);
+  const missing = () => spec.sections.map((s, i) => Math.max(0, s.count - perSection[i]!.length));
+  const fillNow = async () => {
+    const fill = await genFill(spec, result.sections.map((s, i) => ({ shortfall: missing()[i]!, shortTopics: s.shortTopics })), {
+      used: new Set(perSection.flat()),
+      exclude: new Set(opts.exclude ?? []),
+    });
     fill.forEach((ids, i) => perSection[i]!.push(...ids));
-    procedural = fill.reduce((n, ids) => n + ids.length, 0);
-    shortfall = Math.max(0, shortfall - procedural);
-  }
+    procedural += fill.reduce((n, ids) => n + ids.length, 0);
+    shortfall = missing().reduce((n, x) => n + x, 0);
+  };
+  if (shortfall > 0) await fillNow();
   // 2) live AI only for what is still missing, and never while Workers AI is quota-blocked
   if (shortfall > 0 && (opts.syncBudgetMs ?? 0) > 0 && aiConfigured() && !(await aiBlockedUntil())) {
     const rest = result.sections.map((sec, i) => ({ ...sec, shortfall: Math.max(0, spec.sections[i]!.count - perSection[i]!.length) }));
@@ -209,8 +232,10 @@ export async function createMock(examSlug: string, req: MockRequest, opts: Creat
     fill.ids.forEach((ids, i) => perSection[i]!.push(...ids));
     generated = fill.inserted;
     neurons = fill.neurons;
-    shortfall = Math.max(0, shortfall - fill.ids.reduce((n, ids) => n + ids.length, 0));
+    shortfall = missing().reduce((n, x) => n + x, 0);
   }
+  // 3) whatever the AI could not supply (quota, timeout, rejects) is generated again so a mock is never saved short
+  if (shortfall > 0) await fillNow();
   const id = await persistMock(spec, perSection);
   if (!id) return { id: null, questions: 0, expected, shortfall: expected, error: "question bank is empty for this exam" };
   return { id, questions: perSection.reduce((n, x) => n + x.length, 0), expected, shortfall, generated, neurons, procedural };
@@ -222,41 +247,62 @@ export function genToNew(list: GenQuestion[]): NewQuestion[] {
 }
 
 /**
- * Fill a mock's shortfall instantly from the procedural generators: first the short topics that have a generator,
- * then the section's other generator topics by weight. Returns the new ids per section.
+ * Fill a mock's shortfall instantly from the procedural generators, widening the search until each section is full:
+ *  1. the short topics themselves (or their closest generator topics),
+ *  2. the section's other topics by weight,
+ *  3. any generator in the section's subjects,
+ *  4. generators of related subjects.
+ * A generated question that already exists in the bank (same hash) is reused by id instead of being dropped.
+ * Ids already in the mock (`used`) or seen by the user (`exclude`, preferred-not) are skipped. Returns new ids per section.
  */
-async function genFill(spec: MockSpec, sections: Array<{ shortfall: number; shortTopics: Record<string, number> }>): Promise<string[][]> {
+export async function genFill(
+  spec: MockSpec,
+  sections: Array<{ shortfall: number; shortTopics: Record<string, number> }>,
+  ctx: { used?: Set<string>; exclude?: Set<string>; seed?: number } = {},
+): Promise<string[][]> {
   const out = sections.map(() => [] as string[]);
-  const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
+  const used = new Set(ctx.used ?? []);
+  const exclude = ctx.exclude ?? new Set<string>();
+  let seed = ctx.seed ?? (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
   for (let i = 0; i < sections.length; i++) {
-    let need = sections[i]!.shortfall;
-    if (need <= 0) continue;
-    const plan = new Map<string, number>();
-    for (const [k, n] of Object.entries(sections[i]!.shortTopics)) {
-      const [subject, topic] = k.split(":");
-      if (need > 0 && hasGenerator(subject!, topic!)) {
-        const take = Math.min(n, need);
-        plan.set(k, (plan.get(k) ?? 0) + take);
-        need -= take;
+    const target = sections[i]!.shortfall;
+    if (target <= 0) continue;
+    const tiers = genFillTiers(spec.blueprint[i]?.topics ?? [], sections[i]!.shortTopics);
+    const skipped: string[] = [];
+    for (const tier of tiers) {
+      for (let round = 0; round < 3 && out[i]!.length < target; round++) {
+        const need = target - out[i]!.length;
+        const split = allocate(tier.map((t) => t.weight), need);
+        const rows: NewQuestion[] = [];
+        tier.forEach((t, x) => {
+          const n = split[x] ?? 0;
+          if (n <= 0) return;
+          const [subject, topic] = t.key.split(":");
+          seed = (seed + 104729) >>> 0;
+          rows.push(...genToNew(generateQuestions(subject!, topic!, n + 2 + round * 2, seed)));
+        });
+        if (!rows.length) break;
+        const { ids } = await insertOrReuse(rows);
+        for (const id of ids) {
+          if (out[i]!.length >= target) break;
+          if (used.has(id)) continue;
+          if (exclude.has(id)) {
+            skipped.push(id);
+            continue;
+          }
+          used.add(id);
+          out[i]!.push(id);
+        }
       }
+      if (out[i]!.length >= target) break;
     }
-    const genTopics = (spec.blueprint[i]?.topics ?? []).filter((t) => hasGenerator(t.subject, t.topic));
-    if (need > 0 && genTopics.length) {
-      const split = allocate(genTopics.map((t) => t.weight), need);
-      genTopics.forEach((t, x) => {
-        if (split[x]) plan.set(`${t.subject}:${t.topic}`, (plan.get(`${t.subject}:${t.topic}`) ?? 0) + split[x]!);
-      });
-      need = 0;
+    // last resort: questions this user has seen before are better than a short mock
+    for (const id of skipped) {
+      if (out[i]!.length >= target) break;
+      if (used.has(id)) continue;
+      used.add(id);
+      out[i]!.push(id);
     }
-    const rows: NewQuestion[] = [];
-    let n = 0;
-    for (const [k, count] of plan) {
-      const [subject, topic] = k.split(":");
-      rows.push(...genToNew(generateQuestions(subject!, topic!, count + 2, seed + i * 7919 + n++ * 104729)).slice(0, count + 2));
-    }
-    if (!rows.length) continue;
-    const ins = await insertQuestions(rows);
-    out[i] = ins.ids.slice(0, sections[i]!.shortfall);
   }
   return out;
 }
@@ -411,20 +457,95 @@ function orderByIds<T extends { id: string }>(rows: T[], ids: string[]): T[] {
   return ids.map((id) => m.get(id)).filter((x): x is T => Boolean(x));
 }
 
+/**
+ * A question hidden after a mock was built (reported / auto-cleaned) would leave the mock short. Generated mocks get a
+ * replacement from the same topic (or its closest generator) inserted right after the hidden one, in the same section;
+ * the hidden id stays so earlier attempts still score as they did. PYQ papers are never padded with generated questions.
+ */
+async function repairMock(mock: { id: string; type: string; questionIds: string[]; sections: Prisma.JsonValue }, visible: Set<string>): Promise<{ questionIds: string[]; sections: Prisma.JsonValue } | null> {
+  if (mock.type === "PYQ") return null;
+  const sections = ((mock.sections as unknown as Array<MockSectionInfo & { replaced?: string[] }>) ?? []).map((s) => ({ ...s, replaced: [...(s.replaced ?? [])] }));
+  const missing = unreplacedHidden(mock.questionIds, visible, sections);
+  if (missing.length === 0 || missing.length > 60) return null;
+  const secOf = sectionOfIndexLocal(sections, mock.questionIds);
+  // one repair per mock per minute (concurrent loads would otherwise both add replacements)
+  if (!(await acquireThrottle(`repair:${mock.id}`, 1))) return null;
+  const meta = await prisma.question.findMany({ where: { id: { in: missing } }, select: { id: true, subject: true, topic: true } });
+  const topicOf = new Map(meta.map((m) => [m.id, m]));
+  const used = new Set(mock.questionIds);
+  const ids = [...mock.questionIds];
+  let seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
+  let added = 0;
+  for (const hid of missing) {
+    const pos = ids.indexOf(hid);
+    const m = topicOf.get(hid);
+    if (!m || pos < 0) continue;
+    const keys = [...fillKeysFor(m.subject, m.topic), ...generatorKeysForSubject(m.subject)];
+    let replacement: string | null = null;
+    for (const k of keys.slice(0, 6)) {
+      const [subject, topic] = k.split(":");
+      seed = (seed + 7919) >>> 0;
+      const { ids: got } = await insertOrReuse(genToNew(generateQuestions(subject!, topic!, 6, seed)));
+      replacement = got.find((x) => !used.has(x)) ?? null;
+      if (replacement) break;
+    }
+    if (!replacement) continue;
+    used.add(replacement);
+    ids.splice(pos + 1, 0, replacement);
+    const sec = secOf.get(hid);
+    if (sec) {
+      sec.count += 1;
+      sec.replaced.push(hid);
+    }
+    added++;
+  }
+  if (!added) return null;
+  const sectionsJson = sections as unknown as Prisma.InputJsonValue;
+  await prisma.mock.update({ where: { id: mock.id }, data: { questionIds: ids, sections: sectionsJson } });
+  return { questionIds: ids, sections: sectionsJson as Prisma.JsonValue };
+}
+
+function sectionOfIndexLocal<S extends MockSectionInfo>(sections: S[], questionIds: string[]): Map<string, S> {
+  const map = new Map<string, S>();
+  let i = 0;
+  for (const s of sections) for (let n = 0; n < s.count && i < questionIds.length; n++, i++) map.set(questionIds[i]!, s);
+  const last = sections[sections.length - 1];
+  for (; i < questionIds.length && last; i++) map.set(questionIds[i]!, last);
+  return map;
+}
+
 /** Mock for the test screen: questions WITHOUT answers or explanations. Hidden (reported/broken) questions are left out. */
 export async function getMockForTest(id: string) {
-  const mock = await prisma.mock.findUnique({ where: { id } });
+  let mock = await prisma.mock.findUnique({ where: { id } });
   if (!mock) return null;
-  const rows = await prisma.question.findMany({ where: { id: { in: mock.questionIds }, hidden: false }, select: publicQuestionSelect });
+  let rows = await prisma.question.findMany({ where: { id: { in: mock.questionIds }, hidden: false }, select: publicQuestionSelect });
+  const visible = new Set(rows.map((r) => r.id));
+  if (rows.length < mock.questionIds.length && unreplacedHidden(mock.questionIds, visible, (mock.sections as unknown as MockSectionInfo[]) ?? []).length) {
+    try {
+      const fixed = await repairMock(mock, visible);
+      if (fixed) {
+        mock = { ...mock, questionIds: fixed.questionIds, sections: fixed.sections };
+        rows = await prisma.question.findMany({ where: { id: { in: mock.questionIds }, hidden: false }, select: publicQuestionSelect });
+      }
+    } catch {
+      // serve what is there; the next load retries
+    }
+  }
   const layout = liveLayout((mock.sections as unknown as MockSectionInfo[]) ?? [], mock.questionIds, new Set(rows.map((r) => r.id)));
   const kept = new Set(layout.sections.map((s) => s.id));
   const papers = (mock.papers as unknown as Array<{ sectionIds: string[] }> | null)
     ?.map((p) => ({ ...p, sectionIds: p.sectionIds.filter((x) => kept.has(x)) }))
     .filter((p) => p.sectionIds.length > 0);
   return {
-    mock: { ...mock, questionIds: layout.ids, sections: layout.sections as unknown as Prisma.JsonValue, papers: (papers?.length ? papers : null) as unknown as Prisma.JsonValue },
+    mock: { ...mock, questionIds: layout.ids, sections: layout.sections.map(({ replaced: _r, ...x }: MockSectionInfo & { replaced?: string[] }) => x) as unknown as Prisma.JsonValue, papers: (papers?.length ? papers : null) as unknown as Prisma.JsonValue },
     questions: orderByIds(rows as PublicQuestion[], layout.ids),
   };
+}
+
+/** Hidden ids in a mock that have not been replaced yet (replacements are recorded per section in `replaced`). */
+export function unreplacedHidden(questionIds: string[], visible: Set<string>, sections: Array<MockSectionInfo & { replaced?: string[] }>): string[] {
+  const done = new Set(sections.flatMap((s) => s.replaced ?? []));
+  return questionIds.filter((q) => !visible.has(q) && !done.has(q));
 }
 
 export async function getQuestionsFull(ids: string[]): Promise<FullQuestion[]> {
