@@ -2,12 +2,86 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ---------------------------------------------------------------- NEXCODER theme */
-:root {
+/* ---------------------------------------------------------------- Themes (CSS variables, chosen in the header) */
+/* Channels are "R G B" so Tailwind alpha modifiers work: rgb(var(--c-neon) / 0.4). */
+:root,
+html[data-theme="dark"],
+.ps-test {
   color-scheme: dark;
-  --neon: #3cf0ff;
-  --neon-2: #00b8ff;
-  --ink: #03050a;
+  --c-neon: 60 240 255;
+  --c-neon-2: 0 184 255;
+  --c-neon-soft: 165 248 255;
+  --c-ink-950: 3 5 10;
+  --c-ink-900: 6 10 18;
+  --c-ink-850: 10 16 28;
+  --c-ink-800: 14 22 38;
+  --c-ink-700: 22 34 58;
+  --c-fg: 255 255 255;
+  --c-s100: 241 245 249;
+  --c-s200: 226 232 240;
+  --c-s300: 203 213 225;
+  --c-s400: 148 163 184;
+  --c-s500: 100 116 139;
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  --c-neon: 29 78 216;
+  --c-neon-2: 37 99 235;
+  --c-neon-soft: 59 130 246;
+  --c-ink-950: 245 247 251;
+  --c-ink-900: 255 255 255;
+  --c-ink-850: 238 242 248;
+  --c-ink-800: 226 232 240;
+  --c-ink-700: 203 213 225;
+  --c-fg: 11 18 32;
+  --c-s100: 15 23 42;
+  --c-s200: 30 41 59;
+  --c-s300: 51 65 85;
+  --c-s400: 71 85 105;
+  --c-s500: 100 116 139;
+}
+html[data-theme="saffron"] {
+  color-scheme: dark;
+  --c-neon: 255 153 51;
+  --c-neon-2: 255 112 0;
+  --c-neon-soft: 255 204 153;
+  --c-ink-950: 12 8 4;
+  --c-ink-900: 20 13 7;
+  --c-ink-850: 28 19 10;
+  --c-ink-800: 38 26 14;
+  --c-ink-700: 58 40 22;
+  --c-fg: 255 255 255;
+  --c-s100: 250 244 236;
+  --c-s200: 238 228 214;
+  --c-s300: 216 202 184;
+  --c-s400: 170 154 136;
+  --c-s500: 128 114 98;
+}
+html[data-theme="sepia"] {
+  color-scheme: light;
+  --c-neon: 139 90 43;
+  --c-neon-2: 160 82 45;
+  --c-neon-soft: 196 140 90;
+  --c-ink-950: 244 236 216;
+  --c-ink-900: 250 244 230;
+  --c-ink-850: 236 224 200;
+  --c-ink-800: 226 212 184;
+  --c-ink-700: 205 188 156;
+  --c-fg: 43 30 18;
+  --c-s100: 50 36 22;
+  --c-s200: 66 48 30;
+  --c-s300: 85 64 42;
+  --c-s400: 104 82 58;
+  --c-s500: 128 106 80;
+}
+:root {
+  --ink: rgb(var(--c-ink-950));
+}
+
+/* UI language: both texts are rendered (components/T.tsx); only the chosen one shows. English by default. */
+html:not([data-lang="hi"]) [data-l="hi"],
+html[data-lang="hi"] [data-l="en"] {
+  display: none !important;
 }
 
 html {
@@ -31,9 +105,9 @@ body::before {
   z-index: -2;
   pointer-events: none;
   background:
-    radial-gradient(600px 420px at 12% -6%, rgba(0, 184, 255, 0.22), transparent 70%),
-    radial-gradient(520px 380px at 96% 8%, rgba(60, 240, 255, 0.14), transparent 70%),
-    radial-gradient(700px 500px at 50% 110%, rgba(0, 120, 255, 0.12), transparent 70%);
+    radial-gradient(600px 420px at 12% -6%, rgb(var(--c-neon-2) / 0.22), transparent 70%),
+    radial-gradient(520px 380px at 96% 8%, rgb(var(--c-neon) / 0.14), transparent 70%),
+    radial-gradient(700px 500px at 50% 110%, rgb(var(--c-neon-2) / 0.1), transparent 70%);
 }
 body::after {
   content: "";
@@ -42,8 +116,8 @@ body::after {
   z-index: -1;
   pointer-events: none;
   background-image:
-    linear-gradient(rgba(60, 240, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(60, 240, 255, 0.045) 1px, transparent 1px);
+    linear-gradient(rgb(var(--c-neon) / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--c-neon) / 0.045) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
   -webkit-mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
@@ -437,3 +511,79 @@ textarea:focus-visible {
   .ps-fig, .ps-fig * { color: #111111 !important; }
   .ps-fig-stem { border-color: #999999 !important; background: transparent !important; }
 }
+
+/* ---------------------------------------------------------------- Header: language toggle, theme swatches, mobile menu */
+.ps-seg {
+  display: inline-flex;
+  overflow: hidden;
+  border-radius: 9999px;
+  border: 1px solid rgb(var(--c-fg) / 0.18);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ps-seg button { padding: 0.3rem 0.65rem; color: rgb(var(--c-s300)); }
+.ps-seg .ps-seg-on { background: rgb(var(--c-neon)); color: rgb(var(--c-ink-950)); }
+.ps-mobile-menu .ps-seg { border-color: rgba(255, 255, 255, 0.35); }
+.ps-mobile-menu .ps-seg button { color: #fff; }
+.ps-mobile-menu .ps-seg .ps-seg-on { background: #fff; color: #1d4ed8; }
+.ps-swatch {
+  height: 1.4rem;
+  width: 1.4rem;
+  border-radius: 9999px;
+  border: 2px solid rgb(var(--c-fg) / 0.25);
+}
+.ps-swatch-on { border-color: rgb(var(--c-neon)); box-shadow: 0 0 0 2px rgb(var(--c-neon) / 0.35); }
+.ps-mobile-menu .ps-swatch { border-color: rgba(255, 255, 255, 0.5); }
+.ps-mobile-menu .ps-swatch-on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55); }
+
+/* Full-screen mobile menu: solid glassy blue, above everything, page scroll locked while open (MainNav). */
+.ps-mobile-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: rgba(29, 78, 216, 0.75);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  color: #fff;
+  overscroll-behavior: contain;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: ps-fade 0.18s ease-out;
+}
+/* Browsers without backdrop-filter get an opaque panel so page text never shows through. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ps-mobile-menu { background: rgb(29, 78, 216); }
+}
+.ps-mobile-menu .text-white { color: #fff; }
+.ps-menu-close {
+  display: grid;
+  place-items: center;
+  height: 2.5rem;
+  width: 2.5rem;
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 1rem;
+}
+.ps-mobile-link {
+  display: block;
+  border-radius: 0.9rem;
+  padding: 0.9rem 1rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #fff;
+}
+.ps-mobile-link:hover { background: rgba(255, 255, 255, 0.1); }
+.ps-mobile-link-on { background: rgba(255, 255, 255, 0.18); }
+.ps-mobile-cta {
+  display: flex;
+  justify-content: center;
+  border-radius: 0.9rem;
+  padding: 0.9rem 1rem;
+  font-weight: 700;
+  background: #fff;
+  color: #1d4ed8;
+}
+.ps-menu-box { border-radius: 1rem; background: rgba(255, 255, 255, 0.12); color: #fff; }

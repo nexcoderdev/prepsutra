@@ -11,6 +11,7 @@ const K = {
   streak: "ps:streak",
   lang: "ps:lang",
   theme: "ps:testTheme",
+  uiTheme: "ps:theme",
   progress: (mockId: string) => `ps:progress:${mockId}`,
 } as const;
 
@@ -138,10 +139,37 @@ export function bumpStreak(): Streak {
   return next;
 }
 
-export const getLang = () => read<Lang>(K.lang, "hi");
+/** UI + default question language. English unless the user picked Hindi (header toggle or test screen). */
+export const getLang = () => read<Lang>(K.lang, "en");
 export const setLang = (l: Lang) => write(K.lang, l);
 export const getTestTheme = () => read<"dark" | "light">(K.theme, "dark");
 export const setTestTheme = (t: "dark" | "light") => write(K.theme, t);
+
+/** Site-wide colour themes (CSS variables keyed by html[data-theme]); see globals.css. */
+export const UI_THEMES = [
+  { id: "dark", en: "Dark", hi: "डार्क", swatch: "linear-gradient(135deg,#03050a 50%,#3cf0ff 50%)" },
+  { id: "light", en: "Light", hi: "लाइट", swatch: "linear-gradient(135deg,#f5f7fb 50%,#1d4ed8 50%)" },
+  { id: "saffron", en: "Saffron", hi: "केसरिया", swatch: "linear-gradient(135deg,#120a04 50%,#ff9933 50%)" },
+  { id: "sepia", en: "Sepia", hi: "सेपिया", swatch: "linear-gradient(135deg,#f4ecd8 50%,#8b5a2b 50%)" },
+] as const;
+export type UiTheme = (typeof UI_THEMES)[number]["id"];
+const THEME_IDS = UI_THEMES.map((t) => t.id) as readonly string[];
+export const getUiTheme = (): UiTheme => {
+  const t = read<string>(K.uiTheme, "dark");
+  return (THEME_IDS.includes(t) ? t : "dark") as UiTheme;
+};
+export const setUiTheme = (t: UiTheme) => write(K.uiTheme, t);
+export function applyUiTheme(t: UiTheme) {
+  if (typeof document !== "undefined") document.documentElement.dataset.theme = t;
+}
+export function applyUiLang(l: Lang) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.lang = l;
+  document.documentElement.lang = l;
+}
+
+/** Inline <head> script: applies the saved theme + language before first paint (no flash, no hydration mismatch). */
+export const PREFS_BOOT_SCRIPT = `(function(){try{var d=document.documentElement,s=localStorage;var t=JSON.parse(s.getItem("ps:theme")||'"dark"');if(["dark","light","saffron","sepia"].indexOf(t)<0)t="dark";d.dataset.theme=t;var l=JSON.parse(s.getItem("ps:lang")||'"en"');if(l!=="hi")l="en";d.dataset.lang=l;d.lang=l;}catch(e){}})();`;
 
 export interface Progress {
   answers: Record<string, number | null>;

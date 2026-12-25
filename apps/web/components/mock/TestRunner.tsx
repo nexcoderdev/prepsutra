@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   addHistory,
+  applyUiLang,
   addSeen,
   bumpStreak,
   clearProgress,
@@ -109,7 +110,7 @@ export function TestRunner({
 
   // ---- state ------------------------------------------------------------
   const [phase, setPhase] = useState<Phase>("intro");
-  const [lang, setLangState] = useState<Lang>("hi");
+  const [lang, setLangState] = useState<Lang>("en");
   const [qLang, setQLang] = useState<Record<string, Lang>>({});
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [paper, setPaper] = useState(0);
@@ -370,6 +371,7 @@ export function TestRunner({
     const l: Lang = lang === "hi" ? "en" : "hi";
     setLangState(l);
     persistLang(l);
+    applyUiLang(l);
     setQLang({});
   };
 
