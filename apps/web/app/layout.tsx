@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Inter, Noto_Sans_Devanagari, Space_Grotesk } from "next/font/google";
 import { SITE_NAME, SITE_SHORT_NAME, SITE_URL } from "@tk/db/pure";
 import { MainNav } from "@/components/MainNav";
+import { T } from "@/components/T";
+import { PREFS_BOOT_SCRIPT } from "@/lib/store";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
@@ -27,17 +29,21 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: "#03050a",
-  colorScheme: "dark",
+  colorScheme: "dark light",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="hi" className={`${inter.variable} ${display.variable} ${devanagari.variable}`}>
+    <html lang="en" data-lang="en" data-theme="dark" suppressHydrationWarning className={`${inter.variable} ${display.variable} ${devanagari.variable}`}>
+      <head>
+        {/* applies the saved theme + UI language before first paint */}
+        <script dangerouslySetInnerHTML={{ __html: PREFS_BOOT_SCRIPT }} />
+      </head>
       <body className="font-sans">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-ink-900 focus:p-2">
           Skip to content
         </a>
-        <header className="sticky top-0 z-30 border-b border-white/5 bg-ink-950/70 backdrop-blur-xl">
+        <header className="ps-site-header sticky top-0 z-30 border-b border-white/5 bg-ink-950/70 backdrop-blur-xl">
           <MainNav siteName={SITE_NAME} />
         </header>
         <main id="main" className="mx-auto max-w-6xl px-4 py-6 sm:py-10">
@@ -50,7 +56,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 {SITE_NAME}
                 <span className="ml-1 text-neon">·</span>
               </p>
-              <p className="mt-2">मुफ़्त मॉक टेस्ट, सिलेबस और रणनीति — हर परीक्षा के लिए। Free forever, no login.</p>
+              <p className="mt-2">
+                <T en="Free mock tests, syllabus and strategy for every exam. Free forever, no login." hi="मुफ़्त मॉक टेस्ट, सिलेबस और रणनीति — हर परीक्षा के लिए। हमेशा मुफ़्त, बिना लॉगिन।" />
+              </p>
             </div>
             <nav aria-label="Footer" className="grid grid-cols-2 gap-2">
               <Link href="/mock" className="hover:text-neon">Mock Tests</Link>
@@ -62,8 +70,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </nav>
             <div className="space-y-2 text-xs">
               <p>
-                AI से बने प्रश्न “AI · PYQ pattern” और प्रोग्राम से बने “Practice · generated” लेबल के साथ दिखते हैं; असली PYQ केवल वर्ष व स्रोत के साथ। पैटर्न व सिलेबस आधिकारिक अधिसूचना से
-                सत्यापित करें।
+                <T
+                  en="AI-written questions are labelled “AI · PYQ pattern” and program-generated ones “Practice · generated”; real PYQs always show their year and source. Verify pattern and syllabus with the official notification."
+                  hi="AI से बने प्रश्न “AI · PYQ pattern” और प्रोग्राम से बने “Practice · generated” लेबल के साथ दिखते हैं; असली PYQ केवल वर्ष व स्रोत के साथ। पैटर्न व सिलेबस आधिकारिक अधिसूचना से सत्यापित करें।"
+                />
               </p>
               <p>Website directory: we only keep links and short descriptions — content belongs to the respective sites.</p>
             </div>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   addHistory,
+  applyUiLang,
   addSeen,
   bumpStreak,
   clearProgress,
@@ -109,7 +110,7 @@ export function TestRunner({
 
   // ---- state ------------------------------------------------------------
   const [phase, setPhase] = useState<Phase>("intro");
-  const [lang, setLangState] = useState<Lang>("hi");
+  const [lang, setLangState] = useState<Lang>("en");
   const [qLang, setQLang] = useState<Record<string, Lang>>({});
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [paper, setPaper] = useState(0);
@@ -370,6 +371,7 @@ export function TestRunner({
     const l: Lang = lang === "hi" ? "en" : "hi";
     setLangState(l);
     persistLang(l);
+    applyUiLang(l);
     setQLang({});
   };
 
@@ -426,15 +428,16 @@ export function TestRunner({
       <header className="ps-head relative z-20 border-b border-[var(--t-border)]">
         <div className="flex items-center gap-2 px-3 py-2">
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-semibold leading-tight">{lang === "hi" ? mock.titleHi : mock.title}</p>
+            <p className="truncate text-[14px] font-bold leading-tight">{lang === "hi" ? examNameHi : examName}</p>
             <p className="truncate text-[11px] text-[var(--t-muted)]">
-              {lang === "hi" ? examNameHi : examName}
+              {lang === "hi" ? mock.titleHi : mock.title}
               {multiPaper && phase === "test" ? ` · ${lang === "hi" ? papers[paper]!.nameHi : papers[paper]!.name}` : ""}
             </p>
           </div>
           {phase === "test" ? (
-            <span className={`ps-timer ${lowTime ? "ps-timer-low" : ""}`} role="timer" aria-label="Time left">
-              <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+            <span className={`ps-timer ${lowTime ? "ps-timer-low" : ""}`} role="timer" aria-live="off" aria-label={`Time left ${fmtClock(remaining)}`}>
+              <span className="hidden text-[10px] font-semibold uppercase tracking-wide opacity-80 sm:inline">{lang === "hi" ? "शेष समय" : "Time Left"}</span>
+              <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
                 <circle cx="12" cy="13" r="8" />
                 <path d="M12 9v4l2.5 2.5M9 2h6" />
               </svg>
@@ -543,11 +546,11 @@ export function TestRunner({
         <div className="flex min-h-0 flex-1">
           <div className="relative flex min-w-0 flex-1 flex-col">
             {/* Question */}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-32 pt-3 sm:px-6" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-40 pt-3 sm:px-6 sm:pb-28" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
               <div key={q.id} className={`mx-auto max-w-3xl ${slide === "l" ? "ps-in-left" : slide === "r" ? "ps-in-right" : ""}`}>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--t-muted)]">
                   <span className="ps-qno">
-                    Q{posInPaper + 1}
+                    {lang === "hi" ? "प्रश्न" : "Question No."} {posInPaper + 1}
                     <span className="font-medium text-[var(--t-muted)]">/{paperIdx.length}</span>
                   </span>
                   <span className="ps-chip">
@@ -561,14 +564,18 @@ export function TestRunner({
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setQLang((m) => ({ ...m, [q.id]: curLang === "hi" ? "en" : "hi" }))}
-                    className="ps-mini-btn"
-                    aria-label="Switch language for this question"
-                  >
-                    {curLang === "hi" ? "English" : "हिंदी"}
-                  </button>
+                  <label className="ps-mini-btn gap-1.5">
+                    <span className="text-[var(--t-muted)]">{curLang === "hi" ? "भाषा" : "View in"}</span>
+                    <select
+                      value={curLang}
+                      onChange={(e) => setQLang((m) => ({ ...m, [q.id]: e.target.value as Lang }))}
+                      className="ps-lang-select"
+                      aria-label="Question language"
+                    >
+                      <option value="en">English</option>
+                      <option value="hi">हिंदी</option>
+                    </select>
+                  </label>
                   <button type="button" onClick={() => setScratch(true)} className="ps-mini-btn" aria-label="Open rough work sheet">
                     ✎ {lang === "hi" ? "रफ़" : "Rough"}
                   </button>
@@ -604,41 +611,45 @@ export function TestRunner({
               </div>
             </div>
 
-            {/* Bottom actions */}
+            {/* Bottom actions — CBT order: Mark for Review & Next · Clear Response | Save & Next · Submit */}
             <div className="ps-bottom absolute inset-x-0 bottom-0 z-10 border-t border-[var(--t-border)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2">
-              <div className="mx-auto flex max-w-3xl items-center gap-1.5">
-                <button type="button" onClick={prev} disabled={posInPaper <= 0} className="ps-act w-11 shrink-0 disabled:opacity-35" aria-label="Previous question">
-                  ‹
-                </button>
-                <button type="button" onClick={clear} className="ps-act shrink-0 px-3 text-xs">
-                  {lang === "hi" ? "साफ़" : "Clear"}
-                </button>
-                <button type="button" onClick={markAndNext} className={`ps-act flex-1 text-xs ${marked.has(q.id) ? "ps-act-mark" : ""}`}>
-                  {lang === "hi" ? "रिव्यू + आगे" : "Mark & Next"}
-                </button>
-                {posInPaper < paperIdx.length - 1 ? (
-                  <button type="button" onClick={next} className="ps-act ps-act-primary flex-[1.3] text-xs">
-                    {lang === "hi" ? "सेव + आगे" : "Save & Next"} ›
+              <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                <div className="flex w-full gap-1.5 sm:w-auto sm:flex-1">
+                  <button type="button" onClick={markAndNext} className={`ps-act ps-act-review flex-1 px-3 text-xs ${marked.has(q.id) ? "ps-act-mark" : ""}`}>
+                    {lang === "hi" ? "रिव्यू के लिए चिह्नित करें और आगे" : "Mark for Review & Next"}
                   </button>
-                ) : (
-                  <button type="button" onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")} className="ps-act ps-act-submit flex-[1.3] text-xs">
-                    {paper < papers.length - 1 ? (lang === "hi" ? "अगला पेपर" : "Next paper") : lang === "hi" ? "जमा करें" : "Submit"}
+                  <button type="button" onClick={clear} className="ps-act flex-1 px-3 text-xs sm:flex-none">
+                    {lang === "hi" ? "उत्तर साफ़ करें" : "Clear Response"}
                   </button>
-                )}
+                </div>
+                <div className="flex w-full gap-1.5 sm:w-auto">
+                  <button type="button" onClick={prev} disabled={posInPaper <= 0} className="ps-act w-11 shrink-0 disabled:opacity-35" aria-label="Previous question">
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (posInPaper < paperIdx.length - 1 ? next() : setConfirm(paper < papers.length - 1 ? "paper" : "submit"))}
+                    className="ps-act ps-act-save flex-[1.4] px-4 text-xs sm:flex-none"
+                  >
+                    {lang === "hi" ? "सेव करें और आगे" : "Save & Next"}
+                  </button>
+                  <button type="button" onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")} className="ps-act ps-act-submit flex-1 px-4 text-xs sm:flex-none">
+                    {paper < papers.length - 1 ? (lang === "hi" ? "पेपर जमा करें" : "Submit Paper") : lang === "hi" ? "जमा करें" : "Submit"}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
           {/* Palette: sidebar on desktop, solid bottom sheet on mobile */}
           <aside className={`ps-palette ${paletteOpen ? "ps-palette-open" : ""} flex-col lg:static lg:flex lg:w-72`} aria-label="Question palette" aria-hidden={!paletteOpen ? undefined : false}>
-            <div className="mx-auto mt-2 h-1.5 w-10 rounded-full bg-[var(--t-border)] lg:hidden" aria-hidden />
             <div className="flex items-center justify-between border-b border-[var(--t-border)] px-4 py-2.5">
-              <p className="text-sm font-bold">प्रश्न पैलेट · Palette</p>
+              <p className="text-sm font-bold">{lang === "hi" ? "प्रश्न पैलेट" : "Question Palette"}</p>
               <button type="button" onClick={() => setPaletteOpen(false)} className="ps-icon-btn lg:hidden" aria-label="Close palette">
                 ✕
               </button>
             </div>
-            <Legend counts={counts} />
+            <Legend counts={counts} lang={lang} />
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
               {sectionTabs.map((s) => {
                 const list = paperIdx.filter((i) => sectionOf[i]!.id === s.id);
@@ -658,11 +669,12 @@ export function TestRunner({
                             key={i}
                             type="button"
                             onClick={() => go(i)}
-                            className={`relative h-9 rounded-lg text-xs font-bold ${PALETTE_CLASS[st]} ${i === idx ? "ring-2 ring-[var(--t-accent)] ring-offset-2 ring-offset-[var(--t-solid)]" : ""}`}
-                            aria-label={`Question ${paperIdx.indexOf(i) + 1}: ${st}`}
+                            className={`ps-pal ${PALETTE_CLASS[st]} ${i === idx ? "ps-pal-current" : ""}`}
+                            aria-label={`Question ${paperIdx.indexOf(i) + 1}: ${STATUS_LABEL[st]}`}
+                            aria-current={i === idx ? "true" : undefined}
                           >
                             {paperIdx.indexOf(i) + 1}
-                            {st === "answered-marked" ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[var(--t-solid)]" /> : null}
+                            {st === "answered-marked" ? <span className="ps-pal-tick" aria-hidden>✓</span> : null}
                           </button>
                         );
                       })}
@@ -673,7 +685,7 @@ export function TestRunner({
             </div>
             <div className="border-t border-[var(--t-border)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <button type="button" onClick={() => setConfirm(paper < papers.length - 1 ? "paper" : "submit")} className="ps-act ps-act-submit w-full text-sm">
-                {paper < papers.length - 1 ? "यह पेपर जमा करें · Submit paper" : "टेस्ट जमा करें · Submit test"}
+                {paper < papers.length - 1 ? (lang === "hi" ? "यह पेपर जमा करें" : "Submit Paper") : lang === "hi" ? "टेस्ट जमा करें" : "Submit Test"}
               </button>
             </div>
           </aside>
@@ -698,6 +710,41 @@ export function TestRunner({
               <Stat k="छोड़े · Not answered" v={counts["not-answered"]!} tone="text-rose-500" />
               <Stat k="नहीं देखे · Not visited" v={counts["not-visited"]!} />
             </dl>
+            <div className="mt-3 max-h-48 overflow-auto rounded-xl border border-[var(--t-border)]">
+              <table className="w-full text-left text-xs tabular-nums">
+                <thead className="bg-[var(--t-panel-2)] text-[10px] uppercase text-[var(--t-muted)]">
+                  <tr>
+                    <th className="px-2 py-1.5">{lang === "hi" ? "खंड" : "Section"}</th>
+                    <th className="px-1 py-1.5 text-right" title="Answered">Ans</th>
+                    <th className="px-1 py-1.5 text-right" title="Not answered">N/A</th>
+                    <th className="px-1 py-1.5 text-right" title="Marked for review">Rev</th>
+                    <th className="px-2 py-1.5 text-right" title="Not visited">N/V</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sectionTabs.map((s) => {
+                    const c = { a: 0, n: 0, m: 0, v: 0 };
+                    for (const i of paperIdx) {
+                      if (sectionOf[i]!.id !== s.id) continue;
+                      const st = statusOf(questions[i]!.id);
+                      if (st === "answered" || st === "answered-marked") c.a++;
+                      if (st === "not-answered") c.n++;
+                      if (st === "marked" || st === "answered-marked") c.m++;
+                      if (st === "not-visited") c.v++;
+                    }
+                    return (
+                      <tr key={s.id} className="border-t border-[var(--t-border)]">
+                        <td className="max-w-[9rem] truncate px-2 py-1.5">{lang === "hi" ? s.nameHi : s.name}</td>
+                        <td className="px-1 py-1.5 text-right text-emerald-500">{c.a}</td>
+                        <td className="px-1 py-1.5 text-right text-rose-500">{c.n}</td>
+                        <td className="px-1 py-1.5 text-right text-violet-500">{c.m}</td>
+                        <td className="px-2 py-1.5 text-right">{c.v}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             <div className="mt-5 flex gap-2">
               <button type="button" onClick={() => setConfirm(null)} className="ps-act flex-1 text-sm">
                 वापस · Back
@@ -713,30 +760,39 @@ export function TestRunner({
   );
 }
 
+/** TCS iON / SSC CBT palette states: grey square, red, green, purple circle, purple circle with a green tick. */
 const PALETTE_CLASS: Record<string, string> = {
-  answered: "bg-emerald-500 text-white",
-  "answered-marked": "bg-violet-600 text-white",
-  marked: "bg-violet-500 text-white",
-  "not-answered": "bg-rose-500 text-white",
-  "not-visited": "bg-[var(--t-panel-2)] text-[var(--t-text)] border border-[var(--t-border)]",
+  answered: "ps-pal-answered",
+  "answered-marked": "ps-pal-ans-marked",
+  marked: "ps-pal-marked",
+  "not-answered": "ps-pal-not-answered",
+  "not-visited": "ps-pal-not-visited",
+};
+const STATUS_LABEL: Record<string, string> = {
+  answered: "answered",
+  "answered-marked": "answered and marked for review",
+  marked: "marked for review",
+  "not-answered": "not answered",
+  "not-visited": "not visited",
 };
 
-function Legend({ counts }: { counts: Record<string, number> }) {
+function Legend({ counts, lang }: { counts: Record<string, number>; lang: Lang }) {
   const items: Array<[string, string, string]> = [
     ["answered", "उत्तर दिया", "Answered"],
-    ["not-answered", "उत्तर नहीं", "Not answered"],
-    ["marked", "रिव्यू", "Marked"],
-    ["answered-marked", "उत्तर + रिव्यू", "Ans + marked"],
-    ["not-visited", "नहीं देखा", "Not visited"],
+    ["not-answered", "उत्तर नहीं दिया", "Not Answered"],
+    ["not-visited", "नहीं देखा", "Not Visited"],
+    ["marked", "रिव्यू के लिए चिह्नित", "Marked for Review"],
+    ["answered-marked", "उत्तर दिया व चिह्नित (मूल्यांकन होगा)", "Answered & Marked for Review (will be evaluated)"],
   ];
   return (
-    <ul className="grid grid-cols-2 gap-1.5 px-4 pt-3 text-[11px]">
+    <ul className="grid grid-cols-2 gap-x-2 gap-y-2 px-4 pt-3 text-[11px] leading-tight">
       {items.map(([k, hi, en]) => (
-        <li key={k} className="flex items-center gap-1.5">
-          <span className={`grid h-5 min-w-[20px] place-items-center rounded px-1 text-[10px] font-bold ${PALETTE_CLASS[k]}`}>{counts[k] ?? 0}</span>
-          <span>
-            {hi} <span className="text-[var(--t-muted)]">· {en}</span>
+        <li key={k} className={`flex items-center gap-1.5 ${k === "answered-marked" ? "col-span-2" : ""}`}>
+          <span className={`ps-pal ps-pal-sm ${PALETTE_CLASS[k]}`}>
+            {counts[k] ?? 0}
+            {k === "answered-marked" ? <span className="ps-pal-tick" aria-hidden>✓</span> : null}
           </span>
+          <span>{lang === "hi" ? hi : en}</span>
         </li>
       ))}
     </ul>

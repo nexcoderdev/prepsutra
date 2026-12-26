@@ -260,3 +260,89 @@ describe("AI never writes figure questions", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------- fact generators + full-mock fill
+import { EXAMS } from "@tk/db/exams";
+import { FACT_GENERATORS, fillKeysFor, genFillTiers, generatorKeysForSubject } from "@tk/db/gen";
+import { allocate } from "@tk/db/mock";
+import { qualityIssue } from "../packages/db/src/mock/quality";
+import { questionHash } from "../packages/db/src/mock/validate";
+
+describe("fact-table generators", () => {
+  it("cover English, Hindi and GK subjects", () => {
+    for (const k of ["english:synonyms", "english:error-spotting", "hindi:sandhi", "ga:static-gk", "polity:constitution", "science:physics", "cdp:development", "evs:family"])
+      expect(FACT_GENERATORS[k]).toBeTypeOf("function");
+  });
+  for (const key of Object.keys(FACT_GENERATORS)) {
+    it(`${key}: every question passes qualityIssue and the key is one of the options`, () => {
+      for (const q of qs(key, 40, 3)) {
+        expect(qualityIssue(q)).toBe("");
+        expect(q.optionsEn[q.answerIndex]).toBeTruthy();
+        expect(q.optionsHi[q.answerIndex]).toBeTruthy();
+      }
+    });
+  }
+  it("error spotting keeps (A)–(D) order and points at the wrong part", () => {
+    for (const q of qs("english:error-spotting", 40, 5)) {
+      expect(q.optionsEn.map((o) => o.slice(0, 3))).toEqual(["(A)", "(B)", "(C)", "(D)"]);
+      expect(q.explanationEn).toContain(q.optionsEn[q.answerIndex]!.slice(0, 3));
+    }
+  });
+});
+
+describe("every exam topic can be generated", () => {
+  const topics = new Map<string, Set<string>>();
+  for (const e of EXAMS) for (const s of e.sections) for (const t of s.topics) {
+    const k = `${t.subject}:${t.topic}`;
+    if (!topics.has(k)) topics.set(k, new Set());
+    topics.get(k)!.add(e.slug);
+  }
+  it("has a generator (own, fallback or subject alias) for every syllabus topic", () => {
+    const missing = [...topics.keys()].filter((k) => {
+      const [s, t] = k.split(":");
+      return fillKeysFor(s!, t!).length === 0 && generatorKeysForSubject(s!).length === 0;
+    });
+    expect(missing).toEqual([]);
+  });
+  it("maps maths→quant, data→quant DI, sanskrit→hindi, lifeskills→CDP", () => {
+    expect(fillKeysFor("data", "graph")[0]).toBe("quant:data-interpretation");
+    expect(fillKeysFor("maths", "algebra")[0]).toMatch(/^quant:/);
+    expect(generatorKeysForSubject("sanskrit").every((k) => k.startsWith("hindi:"))).toBe(true);
+    expect(generatorKeysForSubject("lifeskills").every((k) => k.startsWith("cdp:"))).toBe(true);
+  });
+});
+
+describe("full-mock assembly from an empty bank", () => {
+  /** Simulates genFill with an in-memory bank keyed by question hash (duplicates reuse the stored row). */
+  function simulate(topicsOf: Array<{ subject: string; topic: string; weight: number }>, target: number, seed: number) {
+    const bank = new Map<string, string>();
+    const used = new Set<string>();
+    let s = seed;
+    for (const tier of genFillTiers(topicsOf, {})) {
+      for (let round = 0; round < 3 && used.size < target; round++) {
+        const split = allocate(tier.map((t) => t.weight), target - used.size);
+        tier.forEach((t, x) => {
+          const n = split[x] ?? 0;
+          if (!n) return;
+          const [subject, topic] = t.key.split(":");
+          s += 104729;
+          for (const q of generateQuestions(subject!, topic!, n + 2 + round * 2, s)) {
+            const h = questionHash(q);
+            if (!bank.has(h)) bank.set(h, `id${bank.size}`);
+            const id = bank.get(h)!;
+            if (used.size < target && !used.has(id)) used.add(id);
+          }
+        });
+      }
+      if (used.size >= target) break;
+    }
+    return used.size;
+  }
+  for (const e of EXAMS) {
+    it(`${e.slug}: every section reaches its full question count`, () => {
+      for (const sec of e.sections) {
+        expect(simulate(sec.topics, sec.questions, 11), `${e.slug}/${sec.id}`).toBe(sec.questions);
+      }
+    });
+  }
+});

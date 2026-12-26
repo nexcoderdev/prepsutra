@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createMock, createRetryMock, getExam, isKnownTopic, type DifficultyChoice, type MockRequest } from "@tk/db";
-import { errMsg, json, readBody } from "@/lib/api";
+import { errMsg, ID_RE, json, readBody } from "@/lib/api";
+import { rateLimit } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,7 +33,7 @@ function parseExclude(v: unknown): string[] {
       arr = v.split(",");
     }
   }
-  return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string" && /^[a-z0-9]{8,40}$/i.test(x)).slice(0, 3000) : [];
+  return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string" && ID_RE.test(x)).slice(0, 3000) : [];
 }
 
 /**
@@ -42,10 +43,13 @@ function parseExclude(v: unknown): string[] {
  * Form posts (no JS) get a 303 redirect to the test page.
  */
 export async function POST(req: Request) {
+  // Each call may run generators and up to 45 s of AI work: 8 mocks a minute per client is plenty for real use.
+  const limited = rateLimit(req, "mock-new", 8);
+  if (limited) return limited;
   const { data, isForm } = await readBody(req);
   if (String(data.type ?? "").toUpperCase() === "RETRY") {
     const attemptId = String(data.attemptId ?? "");
-    if (!/^[a-z0-9]{8,40}$/i.test(attemptId)) return json({ error: "bad attemptId" }, 400);
+    if (!ID_RE.test(attemptId)) return json({ error: "bad attemptId" }, 400);
     try {
       const r = await createRetryMock(attemptId);
       if (!r.id) return isForm ? NextResponse.redirect(new URL(`/mock/result/${attemptId}?retry=empty`, req.url), 303) : json({ error: r.error }, 409);
@@ -55,18 +59,18 @@ export async function POST(req: Request) {
       return json({ error: "database unavailable, please retry" }, 503);
     }
   }
-  const exam = getExam(String(data.exam ?? ""));
+  const exam = getExam(String(data.exam ?? "").slice(0, 60));
   if (!exam) return json({ error: "unknown exam" }, 400);
   const type = String(data.type ?? "AI_MIX").toUpperCase();
   let request: MockRequest;
   if (type === "SECTIONAL") {
-    const sectionId = String(data.section ?? "");
+    const sectionId = String(data.section ?? "").slice(0, 60);
     if (!exam.sections.some((s) => s.id === sectionId)) return json({ error: "unknown section" }, 400);
     request = { type: "SECTIONAL", sectionId };
   } else if (type === "TOPIC") {
     const topics = parseTopics(data.topics);
     if (topics.length === 0) return json({ error: "pick at least one topic" }, 400);
-    request = { type: "TOPIC", topics, count: Number(data.count) || 20 };
+    request = { type: "TOPIC", topics, count: Math.min(50, Math.max(5, Math.round(Number(data.count)) || 20)) };
   } else request = { type: "AI_MIX" };
 
   try {

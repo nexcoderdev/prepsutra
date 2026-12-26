@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getBookmarks } from "@/lib/store";
+import { getAnonId, getBookmarks } from "@/lib/store";
 import { SolutionCard, type SolutionItem } from "./Solutions";
 
 interface ApiQuestion {
@@ -44,7 +44,7 @@ export function BookmarksView({ topicLabels, subjectLabels }: { topicLabels: Rec
       setItems([]);
       return;
     }
-    fetch(`/api/questions?ids=${ids.slice(0, 100).join(",")}`)
+    fetch(`/api/questions?ids=${ids.slice(0, 100).join(",")}&anon=${encodeURIComponent(getAnonId())}`)
       .then((r) => r.json())
       .then((j: { items?: ApiQuestion[]; error?: string }) => {
         if (!j.items) throw new Error(j.error ?? "error");
